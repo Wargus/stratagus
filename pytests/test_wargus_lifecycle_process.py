@@ -13,13 +13,18 @@ def _read(path: Path) -> str:
 
 
 def _assert_no_crash_markers(combined: str) -> None:
+    combined = combined.lower()
     for marker in (
-        "Stratagus failed to load game data",
+        "stratagus failed to load game data",
         "double free",
         "corruption",
-        "Segmentation fault",
-        "Aborted",
+        "segmentation fault",
+        "aborted",
         "invalid pointer",
+        "addresssanitizer",
+        "undefinedbehaviorsanitizer",
+        "runtime error",
+        "aborting",
     ):
         assert marker not in combined
 

@@ -139,12 +139,17 @@ def test_war1gus_command_line_multiplayer_host_and_client_run_sync_stress_map(
     assert "PYTEST_WAR1_SYNC_STRESS_LOADED" in _read(client_out)
     assert "pytest-war1-cli" in _read(host_out)
     assert "pytest-war1-hos" in _read(host_out)
+    combined = combined.lower()
     for marker in (
-        "Network out of sync",
+        "network out of sync",
         "sent bad command",
-        "Unknown unitType",
-        "PYTEST_WAR1_JOINING_MAP_SETTINGS_ERROR",
-        "Segmentation fault",
-        "Aborted",
+        "unknown unittype",
+        "pytest_war1_joining_map_settings_error",
+        "segmentation fault",
+        "aborted",
+        "addresssanitizer",
+        "undefinedbehaviorsanitizer",
+        "runtime error",
+        "aborting",
     ):
         assert marker not in combined

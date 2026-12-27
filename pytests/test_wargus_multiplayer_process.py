@@ -216,16 +216,16 @@ def _run_command_line_multiplayer(
             for client in clients:
                 assert client.poll() in (None, 0), _combined_logs(logs)
 
-        combined = _combined_logs(logs)
-        for marker in ("Network out of sync", "sent bad command", "Unknown unitType", "Segmentation fault", "Aborted"):
+        combined = _combined_logs(logs).lower()
+        for marker in ("network out of sync", "sent bad command", "unknown unittype", "segmentation fault", "aborted", "addresssanitizer", "undefinedbehaviorsanitizer", "runtime error", "aborting"):
             assert marker not in combined
     finally:
         for client in clients:
             terminate_process(client)
         terminate_process(host)
 
-    combined = _combined_logs(logs)
-    for marker in ("Network out of sync", "sent bad command", "Unknown unitType", "Segmentation fault", "Aborted"):
+    combined = _combined_logs(logs).lower()
+    for marker in ("network out of sync", "sent bad command", "unknown unittype", "segmentation fault", "aborted", "addresssanitizer", "undefinedbehaviorsanitizer", "runtime error", "aborting"):
         assert marker not in combined
     return _read(host_out), [_read(path) for path in client_outs]
 

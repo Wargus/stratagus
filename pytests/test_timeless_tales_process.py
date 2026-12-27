@@ -96,13 +96,18 @@ def _network_setup_lines(output: str) -> list[str]:
 
 
 def _assert_no_runtime_failures(combined: str) -> None:
+    combined = combined.lower()
     for marker in (
-        "Network out of sync",
+        "network out of sync",
         "sent bad command",
-        "Can't load the graphic",
-        "Unknown unitType",
-        "Segmentation fault",
-        "Aborted",
+        "can't load the graphic",
+        "unknown unittype",
+        "segmentation fault",
+        "aborted",
+        "addresssanitizer",
+        "undefinedbehaviorsanitizer",
+        "runtime error",
+        "aborting",
     ):
         assert marker not in combined
 
@@ -670,3 +675,13 @@ def test_unit_upgrade_while_carrying_works(
     )
     assert "Peon carries 90 gold" in _combined_logs(logs)
     assert "Unit is a Footman" in _combined_logs(logs)
+
+
+def test_runtime_failure_check_catches_sanitizer_output():
+    for log in (
+        "==1==ERROR: AddressSanitizer: heap-use-after-free\n==1==ABORTING",
+        "UndefinedBehaviorSanitizer: runtime error",
+    ):
+        with pytest.raises(AssertionError):
+            _assert_no_runtime_failures(log)
+    _assert_no_runtime_failures("Use it at your own risk.\nFrames 1")
