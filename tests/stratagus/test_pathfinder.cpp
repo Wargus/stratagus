@@ -212,6 +212,10 @@ TEST_CASE("Path cost cache is request independent")
 	CHECK(resultA == 1);
 	CHECK(resultB == PF_UNREACHABLE);
 
+	typeA.MovementMask = MapFieldLandUnit;
+	const int resultAAfterMaskChange = AStarFindPath(unitA.tilePos, goal, 0, 0, 1, 1, 0, 0, nullptr, 0, unitA);
+	CHECK(resultAAfterMaskChange == PF_UNREACHABLE);
+
 	AStarKnowUnseenTerrain = knowUnseen;
 	SetAStarFixedEnemyUnitsUnpassable(fixedEnemyUnpassable);
 	Map.Fields.clear();
