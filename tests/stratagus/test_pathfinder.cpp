@@ -145,3 +145,75 @@ TEST_CASE("PathFinding on clear map 128x128")
 	extern void FreeAStar(); // free the a* data structures
 	FreeAStar();
 }
+
+TEST_CASE("Path cost cache is request independent")
+{
+	extern void InitAStar(int mapWidth, int mapHeight);
+	extern void FreeAStar();
+	extern int AStarFindPath(const Vec2i &startPos, const Vec2i &goalPos, int gw, int gh,
+							 int tilesizex, int tilesizey, int minrange, int maxrange,
+							 char *path, int pathlen, const CUnit &unit);
+
+	CPlayer player;
+	player.Index = 0;
+	CPlayer enemy;
+	enemy.Index = 1;
+	player.SetDiplomacyEnemyWith(enemy);
+	enemy.SetDiplomacyEnemyWith(player);
+
+	CUnitType typeA;
+	typeA.TileWidth = typeA.TileHeight = 1;
+	typeA.MoveType = EMovement::Land;
+	typeA.MovementMask = 0;
+	typeA.BoolFlag.resize(UnitTypeVar.GetNumberBoolFlag());
+
+	CUnitType typeB;
+	typeB.TileWidth = typeB.TileHeight = 1;
+	typeB.MoveType = EMovement::Land;
+	typeB.MovementMask = MapFieldLandUnit;
+	typeB.BoolFlag.resize(UnitTypeVar.GetNumberBoolFlag());
+
+	CUnitType goalType;
+	goalType.TileWidth = goalType.TileHeight = 1;
+	goalType.MoveType = EMovement::Land;
+	goalType.BoolFlag.resize(UnitTypeVar.GetNumberBoolFlag());
+
+	CUnit unitA;
+	unitA.Player = &player;
+	unitA.Type = &typeA;
+	unitA.tilePos = {42, 1};
+	CUnit unitB;
+	unitB.Player = &player;
+	unitB.Type = &typeB;
+	unitB.tilePos = {42, 1};
+	CUnit goalUnit;
+	goalUnit.Player = &enemy;
+	goalUnit.Type = &goalType;
+	goalUnit.tilePos = {42, 2};
+	goalUnit.Moving = 0;
+
+	Map.Info.MapWidth = 128;
+	Map.Info.MapHeight = 128;
+	Map.Create();
+	InitAStar(Map.Info.MapWidth, Map.Info.MapHeight);
+
+	const bool knowUnseen = AStarKnowUnseenTerrain;
+	const bool fixedEnemyUnpassable = GetAStarFixedEnemyUnitsUnpassable();
+	AStarKnowUnseenTerrain = true;
+	SetAStarFixedEnemyUnitsUnpassable(true);
+
+	const Vec2i goal{42, 2};
+	Map.Field(goal)->Flags = MapFieldLandUnit;
+	Map.Field(goal)->UnitCache.push_back(&goalUnit);
+	Map.Field(goal)->playerInfo.Visible[0] = 1;
+
+	const int resultA = AStarFindPath(unitA.tilePos, goal, 0, 0, 1, 1, 0, 0, nullptr, 0, unitA);
+	const int resultB = AStarFindPath(unitB.tilePos, goal, 0, 0, 1, 1, 0, 0, nullptr, 0, unitB);
+	CHECK(resultA == 1);
+	CHECK(resultB == PF_UNREACHABLE);
+
+	AStarKnowUnseenTerrain = knowUnseen;
+	SetAStarFixedEnemyUnitsUnpassable(fixedEnemyUnpassable);
+	Map.Fields.clear();
+	FreeAStar();
+}

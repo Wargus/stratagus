@@ -998,6 +998,9 @@ int AStarFindPath(const Vec2i &startPos, const Vec2i &goalPosIn, int gw, int gh,
 	AStarGoalX = goalPos.x;
 	AStarGoalY = goalPos.y;
 
+	// CostMoveToCache depends on the unit and current map state.
+	CostMoveToCacheCleanUp();
+
 	//  Check for simple cases first
 	int ret = AStarFindSimplePath(startPos, goalPos, gw, gh, tilesizex, tilesizey,
 								  minrange, maxrange, path, unit);
