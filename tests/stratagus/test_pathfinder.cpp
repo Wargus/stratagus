@@ -217,3 +217,38 @@ TEST_CASE("Path cost cache is request independent")
 	Map.Fields.clear();
 	FreeAStar();
 }
+
+TEST_CASE("Invalid pathfinder geometry is rejected")
+{
+	extern void InitAStar(int mapWidth, int mapHeight);
+	extern void FreeAStar();
+	extern int AStarFindPath(const Vec2i &startPos, const Vec2i &goalPos, int gw, int gh,
+							 int tilesizex, int tilesizey, int minrange, int maxrange,
+							 char *path, int pathlen, const CUnit &unit);
+
+	CPlayer player;
+	player.Index = 0;
+	CUnitType type;
+	type.TileWidth = type.TileHeight = 1;
+	type.MoveType = EMovement::Land;
+	type.MovementMask = 0;
+	type.BoolFlag.resize(UnitTypeVar.GetNumberBoolFlag());
+	CUnit unit;
+	unit.Player = &player;
+	unit.Type = &type;
+	unit.tilePos = {42, 1};
+
+	Map.Info.MapWidth = 128;
+	Map.Info.MapHeight = 128;
+	Map.Create();
+	InitAStar(Map.Info.MapWidth, Map.Info.MapHeight);
+
+	const Vec2i goal{42, 2};
+	CHECK(AStarFindPath(unit.tilePos, Vec2i(-1, -1), 0, 0, 1, 1, 0, 0, nullptr, 0, unit) == PF_UNREACHABLE);
+	CHECK(AStarFindPath(Vec2i(-1, -1), goal, 0, 0, 1, 1, 0, 0, nullptr, 0, unit) == PF_UNREACHABLE);
+	CHECK(AStarFindPath(unit.tilePos, Vec2i(127, 127), 2, 2, 1, 1, 0, 0, nullptr, 0, unit) == PF_UNREACHABLE);
+	CHECK(AStarFindPath(unit.tilePos, goal, 0, 0, 0, 1, 0, 0, nullptr, 0, unit) == PF_UNREACHABLE);
+
+	Map.Fields.clear();
+	FreeAStar();
+}

@@ -974,6 +974,16 @@ int AStarFindPath(const Vec2i &startPos, const Vec2i &goalPosIn, int gw, int gh,
 				  int tilesizex, int tilesizey, int minrange, int maxrange,
 				  char *path, int pathlen, const CUnit &unit)
 {
+	const int goalWidth = std::max(gw, 1);
+	const int goalHeight = std::max(gh, 1);
+	if (!Map.Info.IsPointOnMap(startPos) || !Map.Info.IsPointOnMap(goalPosIn)
+		|| goalPosIn.x > Map.Info.MapWidth - goalWidth
+		|| goalPosIn.y > Map.Info.MapHeight - goalHeight
+		|| tilesizex <= 0 || tilesizey <= 0
+		|| tilesizex > Map.Info.MapWidth || tilesizey > Map.Info.MapHeight) {
+		return PF_UNREACHABLE;
+	}
+
 	Assert(Map.Info.IsPointOnMap(startPos));
 
 	ProfileBegin("AStarFindPath");
