@@ -314,6 +314,38 @@ def test_wargus_multiplayer_sync_stress_map_runs_without_desync(
 @pytest.mark.gui
 @pytest.mark.cross
 @pytest.mark.slow
+def test_wargus_multiplayer_shared_vision_stress_map_runs_without_desync(
+    repo_root: Path,
+    stratagus_pair: tuple[dict, dict],
+    extracted_wargus_data: Path,
+    gui_env,
+    tmp_path: Path,
+):
+    # Covers the shared-vision / fog-of-war surface from Wargus/wargus#539:
+    # repeated in-game shared-vision toggles between two human players while
+    # their units harvest, move and fight. The runner fails on "network out
+    # of sync" and sanitizer reports.
+    host_output, _client_outputs = _run_command_line_multiplayer(
+        repo_root=repo_root,
+        stratagus_pair=stratagus_pair,
+        extracted_wargus_data=extracted_wargus_data,
+        gui_env=gui_env,
+        tmp_path=tmp_path,
+        map_name="maps/test/(2)pytest-shared-vision-stress.smp",
+        run_after_start_seconds=150,
+    )
+
+    assert "PYTEST_SHARED_VISION_STRESS_LOADED" in host_output
+    assert "PYTEST_SHARED_VISION_STRESS_OPENING_ORDERS" in host_output
+    assert host_output.count("PYTEST_SHARED_VISION_STRESS_TOGGLE") >= 20
+    assert host_output.count("PYTEST_SHARED_VISION_STRESS_WAVE") >= 3
+    assert "PYTEST_SHARED_VISION_STRESS_MINE_EXHAUSTED" in host_output
+    assert "PYTEST_SHARED_VISION_STRESS_LONG_RUN_REACHED" in host_output
+
+
+@pytest.mark.gui
+@pytest.mark.cross
+@pytest.mark.slow
 @pytest.mark.parametrize(
     "map_name,ai_players",
     [
