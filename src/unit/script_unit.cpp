@@ -181,6 +181,11 @@ static CUnit *CclGetUnit(lua_State *l)
 		}
 		return nullptr;
 	}
+	// Lua may hold slot numbers of units that were released long ago; never
+	// index outside the slot table.
+	if (num < 0 || num >= static_cast<int>(UnitManager->GetUsedSlotCount())) {
+		return nullptr;
+	}
 	return &UnitManager->GetSlotUnit(num);
 }
 
@@ -195,7 +200,9 @@ CUnit *CclGetUnitFromRef(lua_State *l)
 {
 	const std::string_view value = LuaToString(l, -1);
 	unsigned int slot = to_number(value.substr(1), 16);
-	Assert(slot < UnitManager->GetUsedSlotCount());
+	if (slot >= UnitManager->GetUsedSlotCount()) {
+		return nullptr;
+	}
 	return &UnitManager->GetSlotUnit(slot);
 }
 

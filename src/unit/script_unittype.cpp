@@ -2263,7 +2263,11 @@ void UpdateUnitVariables(CUnit &unit)
 	unit.Variable[TRANSPORT_INDEX].Value = unit.BoardCount;
 	unit.Variable[TRANSPORT_INDEX].Max = unit.Type->MaxOnBoard;
 
-	unit.CurrentOrder()->UpdateUnitVariables(unit);
+	// A released unit has empty Orders (CUnit::Release clears them); querying
+	// it from Lua or after a missile hit must not dereference a dangling order.
+	if (!unit.Orders.empty()) {
+		unit.CurrentOrder()->UpdateUnitVariables(unit);
+	}
 
 	// Resources.
 	if (unit.Type->GivesResource) {
@@ -2297,8 +2301,8 @@ void UpdateUnitVariables(CUnit &unit)
 	unit.Variable[POS_BOTTOM_INDEX].Value = unit.tilePos.y + unit.Type->TileHeight;
 	unit.Variable[POS_BOTTOM_INDEX].Max = Map.Info.MapHeight;
 
-	// Target Position
-	const Vec2i goalPos = unit.CurrentOrder()->GetGoalPos();
+	// Target Position (a released unit has no orders; report the invalid pos)
+	const Vec2i goalPos = unit.Orders.empty() ? Vec2i(-1, -1) : unit.CurrentOrder()->GetGoalPos();
 	unit.Variable[TARGETPOSX_INDEX].Value = goalPos.x;
 	unit.Variable[TARGETPOSX_INDEX].Max = Map.Info.MapWidth;
 	unit.Variable[TARGETPOSY_INDEX].Value = goalPos.y;
