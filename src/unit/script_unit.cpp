@@ -926,8 +926,10 @@ static int CclDamageUnit(lua_State *l)
 	const int attacker = LuaToNumber(l, 1);
 	CUnit *attackerUnit = nullptr;
 	if (attacker != -1) {
+		// The attacker is only read for kill credit, not modified; a dying
+		// attacker must still deal damage.
 		lua_pushvalue(l, 1);
-		attackerUnit = CclGetMutableUnit(l);
+		attackerUnit = CclGetUnit(l);
 		lua_pop(l, 1);
 	}
 	lua_pushvalue(l, 2);
@@ -1686,7 +1688,7 @@ static int CclFindNextResource(lua_State *l)
 	}
 
 	lua_pushvalue(l, 1);
-	CUnit *unit = CclGetMutableUnit(l);
+	CUnit *unit = CclGetUnit(l); // read-only: a dying worker can still search
 	lua_pop(l, 1);
 
 	lua_pushvalue(l, 2);
@@ -1750,7 +1752,7 @@ static int CclTurnTowardsLocation(lua_State *l)
 		dir = dir - unit->tilePos;
 	} else {
 		lua_pushvalue(l, 2);
-		CUnit *target = CclGetMutableUnit(l);
+		CUnit *target = CclGetUnit(l); // read-only turning target
 		lua_pop(l, 1);
 		dir = target->tilePos + target->Type->GetHalfTileSize() - unit->tilePos;
 	}
