@@ -30,6 +30,7 @@
 #include "unit.h"
 #include "unit_manager.h"
 #include "unittype.h"
+#include "util.h"
 
 namespace
 {
@@ -559,6 +560,12 @@ namespace
 /// engine maintains per client on purpose: the SeenTile display memory,
 /// minimap state and the unit.Seen.* ghost position/animation values.
 struct SharedSimState {
+	unsigned syncRandSeed = 0;
+	unsigned syncHash = 0;
+	std::vector<std::set<uint8_t>> gaveVision;
+	std::vector<std::set<uint8_t>> sharedVision;
+	std::vector<std::vector<unsigned int>> allied;
+	std::vector<std::vector<unsigned int>> enemy;
 	std::vector<int> refs;
 	std::vector<std::vector<int>> visCount;
 	std::vector<char> destroyed;
@@ -580,6 +587,20 @@ struct SharedSimState {
 SharedSimState SnapshotSharedState(FogStressEnv &env)
 {
 	SharedSimState s;
+	s.syncRandSeed = SyncRandSeed;
+	s.syncHash = SyncHash;
+	for (int p = 0; p < PlayerMax; ++p) {
+		s.gaveVision.push_back(Players[p].GetGaveVisionTo());
+		s.sharedVision.push_back(Players[p].GetSharedVision());
+		std::vector<unsigned int> alliedRow;
+		std::vector<unsigned int> enemyRow;
+		for (int q = 0; q < PlayerMax; ++q) {
+			alliedRow.push_back(Players[p].IsAllied(q) ? 1u : 0u);
+			enemyRow.push_back(Players[p].IsEnemy(q) ? 1u : 0u);
+		}
+		s.allied.push_back(std::move(alliedRow));
+		s.enemy.push_back(std::move(enemyRow));
+	}
 	for (const auto &unit : env.m_units) {
 		s.refs.push_back(unit->Refs);
 		s.visCount.emplace_back(std::begin(unit->VisCount), std::end(unit->VisCount));
@@ -609,6 +630,8 @@ SharedSimState SnapshotSharedState(FogStressEnv &env)
 void BuildIdenticalWorldAndStress(FogStressEnv &env, int localPlayer, FieldOfViewTypes fovType)
 {
 	ThisPlayer = &Players[localPlayer];
+	InitSyncRand();
+	SyncHash = 0;
 	FieldOfView.Clean();
 	FieldOfView.SetType(fovType);
 
@@ -628,6 +651,9 @@ void BuildIdenticalWorldAndStress(FogStressEnv &env, int localPlayer, FieldOfVie
 
 	std::uniform_int_distribution<int> actionDist(0, 19);
 	for (int step = 0; step != 500; ++step) {
+		if (step == 250) {
+			(void)SyncRand();
+		}
 		const int player = static_cast<int>(rng() % 4);
 		CPlayer &p = Players[player];
 		const int action = actionDist(rng);
@@ -690,6 +716,12 @@ TEST_CASE("Shared simulation state is independent of the local player")
 			if (local == 0) {
 				expected = snap;
 			} else {
+				CHECK(snap.syncRandSeed == expected.syncRandSeed);
+				CHECK(snap.syncHash == expected.syncHash);
+				CHECK(snap.gaveVision == expected.gaveVision);
+				CHECK(snap.sharedVision == expected.sharedVision);
+				CHECK(snap.allied == expected.allied);
+				CHECK(snap.enemy == expected.enemy);
 				CHECK(snap.refs == expected.refs);
 				CHECK(snap.visCount == expected.visCount);
 				CHECK(snap.destroyed == expected.destroyed);
