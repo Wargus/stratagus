@@ -482,6 +482,27 @@ TEST_CASE("Shadow-casting FoV cache on a map taller than wide")
 	FieldOfView.SetType(prevType);
 }
 
+TEST_CASE("Map recreation resets the shadow FoV cache")
+{
+	const FieldOfViewTypes prevType = FieldOfView.GetType();
+	{
+		FogStressEnv tallEnv(12, 24);
+		FieldOfView.Clean();
+		FieldOfView.SetType(FieldOfViewTypes::cShadowCasting);
+		CUnitType &type = tallEnv.MakeType(false);
+		tallEnv.MakeUnit(type, Players[0], {5, 23}, 4);
+	}
+	{
+		// Do not clear the cache here. CMap::Create must invalidate the old
+		// 12x24 table before this 24x24 map starts marking sight.
+		FogStressEnv env;
+		FieldOfView.SetType(FieldOfViewTypes::cShadowCasting);
+		CUnitType &type = env.MakeType(false);
+		env.MakeUnit(type, Players[0], {5, 23}, 4);
+	}
+	FieldOfView.SetType(prevType);
+}
+
 namespace
 {
 
