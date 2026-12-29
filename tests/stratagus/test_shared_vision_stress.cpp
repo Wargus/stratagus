@@ -76,15 +76,15 @@ void CheckGoodbyeGiftRules(const VisibleSnapshot &beforeSharer, const VisibleSna
 
 struct FogStressEnv
 {
-	static constexpr int kMapWidth = 24;
-	static constexpr int kMapHeight = 24;
+	const int kMapWidth;
+	const int kMapHeight;
 
 	std::vector<std::unique_ptr<CUnit>> m_units;
 	std::vector<std::unique_ptr<CUnitType>> m_types;
 	std::vector<std::unique_ptr<CUnitStats>> m_stats;
 	CUnitManager m_unitManager;
 
-	FogStressEnv()
+	FogStressEnv(int width = 24, int height = 24) : kMapWidth(width), kMapHeight(height)
 	{
 		CleanPlayers();
 		Map.Info.MapWidth = kMapWidth;
@@ -450,6 +450,38 @@ TEST_CASE("UpdateUnitVariables tolerates a unit without orders")
 	CHECK(unit.Variable[SHIELDPERMEABILITY_INDEX].Max == 100);
 }
 
+TEST_CASE("Shadow-casting FoV cache on a map taller than wide")
+{
+	// The shadow-caster's MarkedTilesCache is indexed as x + y * MapWidth.
+	// When sized MapWidth * MapHeight it must also cover maps with
+	// height > width; a Width*Width table is read in MarkTile and written
+	// row-by-row in PrepareCache past its end for every sight refresh on
+	// such maps (heap corruption, same class as Wargus/wargus#539).
+	// Run sight refreshes over the whole map, incl. rows y >= width, and
+	// let ASan judge.
+	FogStressEnv env(12, 24);
+	FieldOfView.Clean(); // force a resize for this map, independent of earlier tests
+	const FieldOfViewTypes prevType = FieldOfView.GetType();
+	FieldOfView.SetType(FieldOfViewTypes::cShadowCasting);
+
+	CUnitType &workerType = env.MakeType(false);
+	CUnitType &buildingType = env.MakeType(true);
+	CUnit &scout = env.MakeUnit(workerType, Players[0], {5, 23}, 4);
+	env.MakeUnit(buildingType, Players[1], {10, 20}, 3);
+
+	// SetType performed a full-map re-mark; also walk the scout through
+	// every row y >= kMapWidth (beyond the buggy cache size).
+	for (int y = 23; y >= 12; --y) {
+		env.MoveUnit(scout, {6, y});
+	}
+	env.MoveUnit(scout, {1, 12});
+
+	const auto before = SnapshotAll();
+	RunToggleAndVerify(env, 0, 1, true, before);
+
+	FieldOfView.SetType(prevType);
+}
+
 TEST_CASE("Randomized shared-vision and fog stress")
 {
 	for (const auto fovType : {FieldOfViewTypes::cShadowCasting, FieldOfViewTypes::cSimpleRadial}) {
@@ -461,7 +493,7 @@ TEST_CASE("Randomized shared-vision and fog stress")
 		CUnitType &buildingType = env.MakeType(true);
 
 		std::mt19937 rng(1234567u + static_cast<unsigned>(fovType));
-		std::uniform_int_distribution<int> posDist(1, FogStressEnv::kMapWidth - 2);
+		std::uniform_int_distribution<int> posDist(1, env.kMapWidth - 2);
 		std::uniform_int_distribution<int> sightDist(1, 5);
 
 		// Seed some units.
