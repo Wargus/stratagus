@@ -574,14 +574,6 @@ struct SharedSimState {
 	std::vector<unsigned int> seenDestroyed;
 	std::vector<std::vector<unsigned short>> fieldVisible;
 	std::vector<std::vector<unsigned char>> fieldVisCloak;
-
-	bool operator==(const SharedSimState &o) const
-	{
-		return refs == o.refs && visCount == o.visCount && destroyed == o.destroyed
-			   && removed == o.removed && seenByPlayer == o.seenByPlayer
-			   && seenDestroyed == o.seenDestroyed && fieldVisible == o.fieldVisible
-			   && fieldVisCloak == o.fieldVisCloak;
-	}
 };
 
 SharedSimState SnapshotSharedState(FogStressEnv &env)
