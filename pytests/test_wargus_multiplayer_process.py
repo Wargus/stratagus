@@ -395,7 +395,7 @@ def test_wargus_multiplayer_command_authority_map(
         gui_env=gui_env,
         tmp_path=tmp_path,
         map_name="maps/test/(2)pytest-allied-commands.smp",
-        run_after_start_seconds=110,
+        run_after_start_seconds=170,
     )
     client_output = client_outputs[0]
 
@@ -419,6 +419,31 @@ def test_wargus_multiplayer_command_authority_map(
     for output in (host_output, client_output):
         assert "PYTEST_AC_ALLY_ORDER_RESULT arrived=1" in output
         assert "PYTEST_AC_DONE" in output
+
+    # Phase C: betrayal while the commanded footman is still walking, shared
+    # vision toggled across the split, a forbidden order from the ex-ally, and
+    # a stop issued after re-alliance. Selection-style control of ex-allied
+    # units must neither corrupt nor diverge the simulation.
+    for output in (host_output, client_output):
+        assert "PYTEST_AC_BETRAYED" in output
+        assert "PYTEST_AC_REALLIED" in output
+    for marker in ("PYTEST_AC_LONG_ORDER_SENT", "PYTEST_AC_EX_ORDER_SENT", "PYTEST_AC_STOP_SENT"):
+        assert sum(marker in o for o in (host_output, client_output)) == 1
+
+    # The census lines are the desync oracle: both clients must agree on the
+    # world state at every checkpoint, and the rejected ex-allied order must
+    # never have moved the footman to its forbidden destination.
+    def census_lines(output: str) -> list[str]:
+        return sorted(
+            line for line in output.splitlines() if "PYTEST_AC_CENSUS" in line)
+
+    host_census = census_lines(host_output)
+    client_census = census_lines(client_output)
+    assert len(host_census) >= 2
+    assert host_census == client_census
+    for line in host_census:
+        assert "banned=0" in line
+        assert "foot=1" in line
 
 
 @pytest.mark.gui
