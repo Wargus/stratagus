@@ -297,7 +297,7 @@ static unsigned char codepoint_to_codepage_index(int codepoint, const char **sub
 						default: break;
 					}
 					if (cpChar == 0) {
-						*subst = codepoint_from_0xa0_to_ascii[codepoint - 0x0400];
+						*subst = codepoint_from_0x400_to_ascii[codepoint - 0x0400];
 						return 0;
 					}
 					return cpChar;
