@@ -783,8 +783,13 @@ static bool IsCommandAllowedForPlayer(int player, unsigned char msgtype, unsigne
 	if (msgtype == MessageCommandDismiss && unit.Type && unit.Type->ClicksToExplode) {
 		return true;
 	}
+	// Allied units are directly controllable (WC2-style): the UI lets a
+	// player select and order any allied unit it can see - typically ally
+	// workers under shared vision - so commands for them must be accepted
+	// by every client, not just executed by the issuer's.
 	return unit.Player->Index == player
-		   || Players[player].IsTeamed(unit) || unit.Player->Type == PlayerTypes::PlayerNeutral;
+		   || Players[player].IsTeamed(unit) || Players[player].IsAllied(unit)
+		   || unit.Player->Type == PlayerTypes::PlayerNeutral;
 }
 
 static void NetworkParseInGameEvent(const unsigned char *buf, int len, const CHost &host)
