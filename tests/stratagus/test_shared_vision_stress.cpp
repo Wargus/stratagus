@@ -482,6 +482,157 @@ TEST_CASE("Shadow-casting FoV cache on a map taller than wide")
 	FieldOfView.SetType(prevType);
 }
 
+namespace
+{
+
+/// Shared (lockstep) simulation state, everything except the fields the
+/// engine maintains per client on purpose: the SeenTile display memory,
+/// minimap state and the unit.Seen.* ghost position/animation values.
+struct SharedSimState {
+	std::vector<int> refs;
+	std::vector<std::vector<int>> visCount;
+	std::vector<char> destroyed;
+	std::vector<char> removed;
+	std::vector<unsigned int> seenByPlayer;
+	std::vector<unsigned int> seenDestroyed;
+	std::vector<std::vector<unsigned short>> fieldVisible;
+	std::vector<std::vector<unsigned char>> fieldVisCloak;
+
+	bool operator==(const SharedSimState &o) const
+	{
+		return refs == o.refs && visCount == o.visCount && destroyed == o.destroyed
+			   && removed == o.removed && seenByPlayer == o.seenByPlayer
+			   && seenDestroyed == o.seenDestroyed && fieldVisible == o.fieldVisible
+			   && fieldVisCloak == o.fieldVisCloak;
+	}
+};
+
+SharedSimState SnapshotSharedState(FogStressEnv &env)
+{
+	SharedSimState s;
+	for (const auto &unit : env.m_units) {
+		s.refs.push_back(unit->Refs);
+		s.visCount.emplace_back(std::begin(unit->VisCount), std::end(unit->VisCount));
+		s.destroyed.push_back(unit->Destroyed);
+		s.removed.push_back(unit->Removed);
+		s.seenByPlayer.push_back(unit->Seen.ByPlayer);
+		s.seenDestroyed.push_back(unit->Seen.Destroyed);
+	}
+	for (int p = 0; p < PlayerMax; ++p) {
+		std::vector<unsigned short> visible;
+		std::vector<unsigned char> visCloak;
+		for (const auto &mf : Map.Fields) {
+			visible.push_back(mf.playerInfo.Visible[p]);
+			visCloak.push_back(mf.playerInfo.VisCloak[p]);
+		}
+		s.fieldVisible.push_back(std::move(visible));
+		s.fieldVisCloak.push_back(std::move(visCloak));
+	}
+	return s;
+}
+
+/// Builds an identical world and drives it with an identical sequence of
+/// moves, deaths, shared-vision and diplomacy changes for every choice of
+/// local player. A networked game runs exactly this on every machine with a
+/// different ThisPlayer, so any divergence here is a client desync whose
+/// command log stays byte-identical (Wargus/wargus#539 signature).
+void BuildIdenticalWorldAndStress(FogStressEnv &env, int localPlayer, FieldOfViewTypes fovType)
+{
+	ThisPlayer = &Players[localPlayer];
+	FieldOfView.Clean();
+	FieldOfView.SetType(fovType);
+
+	CUnitType &workerType = env.MakeType(false);
+	CUnitType &buildingType = env.MakeType(true);
+
+	std::mt19937 rng(0xC0FFEEu);
+	std::uniform_int_distribution<int> posDist(1, env.kMapWidth - 2);
+	std::uniform_int_distribution<int> sightDist(1, 5);
+
+	for (int p = 0; p < 4; ++p) {
+		for (int i = 0; i < 4; ++i) {
+			env.MakeUnit(workerType, Players[p], {posDist(rng), posDist(rng)}, sightDist(rng));
+		}
+		env.MakeUnit(buildingType, Players[p], {posDist(rng), posDist(rng)}, 3);
+	}
+
+	std::uniform_int_distribution<int> actionDist(0, 19);
+	for (int step = 0; step != 500; ++step) {
+		const int player = static_cast<int>(rng() % 4);
+		CPlayer &p = Players[player];
+		const int action = actionDist(rng);
+
+		if (!p.GetUnits().empty()) {
+			CUnit &unit = *p.GetUnits()[rng() % p.GetUnits().size()];
+			switch (action) {
+			case 0:
+			case 1:
+			case 2:
+				env.MoveUnit(unit, {posDist(rng), posDist(rng)});
+				break;
+			case 3:
+				if (!unit.Destroyed && unit.CurrentAction() != UnitAction::Die) {
+					env.ChangeSightRange(unit, sightDist(rng));
+				}
+				break;
+			case 4:
+				if (!unit.Destroyed && unit.CurrentAction() != UnitAction::Die) {
+					env.KillUnit(unit);
+				}
+				break;
+			default:
+				break;
+			}
+		}
+
+		const int opponent = static_cast<int>(rng() % 4);
+		if (action == 10 && opponent != player) {
+			const bool currently = Players[player].HasSharedVisionWith(Players[opponent]);
+			CommandSharedVision(player, !currently, opponent);
+		} else if (action == 11 && opponent != player) {
+			// Betrayal round trip: allied units become enemies mid-game, the
+			// exact window in which stale allied selections could corrupt.
+			CommandDiplomacy(player, EDiplomacy::Allied, opponent);
+			CommandDiplomacy(opponent, EDiplomacy::Allied, player);
+		} else if (action == 12 && opponent != player) {
+			CommandDiplomacy(player, EDiplomacy::Enemy, opponent);
+			CommandDiplomacy(opponent, EDiplomacy::Enemy, player);
+		}
+	}
+}
+
+} // namespace
+
+TEST_CASE("Shared simulation state is independent of the local player")
+{
+	// Fog/vision bookkeeping must not read ThisPlayer: every network client
+	// runs the same commands and has to end up with the same refs, VisCount,
+	// Seen bits and tile counters. Rotate ThisPlayer across identical runs
+	// and require the shared state to match, per Wargus/wargus#539.
+	for (const auto fovType : {FieldOfViewTypes::cShadowCasting, FieldOfViewTypes::cSimpleRadial}) {
+		CAPTURE(fovType);
+		SharedSimState expected;
+		for (int local = 0; local < 4; ++local) {
+			CAPTURE(local);
+			FogStressEnv env;
+			BuildIdenticalWorldAndStress(env, local, fovType);
+			const auto snap = SnapshotSharedState(env);
+			if (local == 0) {
+				expected = snap;
+			} else {
+				CHECK(snap.refs == expected.refs);
+				CHECK(snap.visCount == expected.visCount);
+				CHECK(snap.destroyed == expected.destroyed);
+				CHECK(snap.removed == expected.removed);
+				CHECK(snap.seenByPlayer == expected.seenByPlayer);
+				CHECK(snap.seenDestroyed == expected.seenDestroyed);
+				CHECK(snap.fieldVisible == expected.fieldVisible);
+				CHECK(snap.fieldVisCloak == expected.fieldVisCloak);
+			}
+		}
+	}
+}
+
 TEST_CASE("Randomized shared-vision and fog stress")
 {
 	for (const auto fovType : {FieldOfViewTypes::cShadowCasting, FieldOfViewTypes::cSimpleRadial}) {
