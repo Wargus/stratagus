@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import shutil
 import socket
 import subprocess
 import time
@@ -21,10 +23,33 @@ def _free_udp_port() -> int:
         return sock.getsockname()[1]
 
 
+# Leak reports at process exit come from startup allocations (GUI buttons)
+# and the reference builds these tests target run without ASan; real memory
+# bugs still abort mid-run and fail the marker scan.
+os.environ.setdefault("ASAN_OPTIONS", "detect_leaks=0")
+
+
+def _asan_runtime(binary: str) -> str | None:
+    # stdbuf's LD_PRELOAD pushes the ASan runtime out of first place, which
+    # ASan aborts on; preload the libasan reported by ldd to fix the order.
+    try:
+        out = subprocess.run(["ldd", binary], capture_output=True, text=True, timeout=10).stdout
+    except OSError:
+        return None
+    return next((w for w in out.split() if "libasan" in w and w.startswith("/")), None)
+
+
 def _launch(cmd: list[str], *, cwd: Path, env: dict[str, str], stdout: Path, stderr: Path) -> subprocess.Popen:
+    # Marker asserts read the logs after terminate_process(), whose SIGKILL
+    # fallback loses block-buffered stdout; line-buffer when stdbuf exists.
+    launch_env = dict(env)
+    if stdbuf := shutil.which("stdbuf"):
+        if asan := _asan_runtime(cmd[0]):
+            launch_env["LD_PRELOAD"] = ":".join(filter(None, [asan, launch_env.get("LD_PRELOAD", "")]))
+        cmd = [stdbuf, "-o0", "-e0", *cmd]
     with stdout.open("wb") as out, stderr.open("wb") as err:
         try:
-            return subprocess.Popen(cmd, cwd=cwd, env=env, stdout=out, stderr=err)
+            return subprocess.Popen(cmd, cwd=cwd, env=launch_env, stdout=out, stderr=err)
         finally:
             if pos := env.get("SDL_VIDEO_WINDOW_POS"):
                 env["SDL_VIDEO_WINDOW_POS"] = ",".join(str(int(c) + 640) for c in pos.split(","))
@@ -341,6 +366,59 @@ def test_wargus_multiplayer_shared_vision_stress_map_runs_without_desync(
     assert host_output.count("PYTEST_SHARED_VISION_STRESS_WAVE") >= 3
     assert "PYTEST_SHARED_VISION_STRESS_MINE_EXHAUSTED" in host_output
     assert "PYTEST_SHARED_VISION_STRESS_LONG_RUN_REACHED" in host_output
+
+
+@pytest.mark.gui
+@pytest.mark.cross
+@pytest.mark.slow
+def test_wargus_multiplayer_command_authority_map(
+    repo_root: Path,
+    stratagus_pair: tuple[dict, dict],
+    extracted_wargus_data: Path,
+    gui_env,
+    tmp_path: Path,
+):
+    # Covers the network command gate from Wargus/wargus#539. On this map,
+    # player 1's client issues a move order for player 0's footman via
+    # SendOrderUnit (a real network command, like a mouse click):
+    # - while the players are at war on distinct lobby teams, every client
+    #   (the sender included) must reject the order - before the fix the
+    #   issuing client executed it alone and diverged;
+    # - after an in-game alliance, every client must execute it.
+    # The runner fails on "network out of sync", "sent bad command" and
+    # sanitizer reports; the per-client RESULT markers below additionally
+    # pin the executed/rejected outcome on both peers.
+    host_output, client_outputs = _run_command_line_multiplayer(
+        repo_root=repo_root,
+        stratagus_pair=stratagus_pair,
+        extracted_wargus_data=extracted_wargus_data,
+        gui_env=gui_env,
+        tmp_path=tmp_path,
+        map_name="maps/test/(2)pytest-allied-commands.smp",
+        run_after_start_seconds=110,
+    )
+    client_output = client_outputs[0]
+
+    assert "PYTEST_ALLIED_COMMANDS_LOADED" in host_output
+
+    # Which process runs as which player index is assigned by the lobby, so
+    # assert the sender marker appears on exactly one side: the one whose
+    # GetThisPlayer() is 1. It orders player 0's footman.
+    def sent_in(output: str) -> bool:
+        return "PYTEST_AC_ENEMY_ORDER_SENT" in output
+
+    assert sent_in(host_output) != sent_in(client_output)
+    # ...and the rejected order must not have moved the unit on either side.
+    for output in (host_output, client_output):
+        assert "PYTEST_AC_ENEMY_ORDER_RESULT home=1 away=0" in output
+
+    # Phase B: allied - the same order now runs everywhere, including the
+    # client that did not issue it.
+    ally_sent = [o for o in (host_output, client_output) if "PYTEST_AC_ALLY_ORDER_SENT" in o]
+    assert len(ally_sent) == 1
+    for output in (host_output, client_output):
+        assert "PYTEST_AC_ALLY_ORDER_RESULT arrived=1" in output
+        assert "PYTEST_AC_DONE" in output
 
 
 @pytest.mark.gui
