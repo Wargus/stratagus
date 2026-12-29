@@ -184,6 +184,7 @@ static CUnit *CclGetUnit(lua_State *l)
 	// Lua may hold slot numbers of units that were released long ago; never
 	// index outside the slot table.
 	if (num < 0 || num >= static_cast<int>(UnitManager->GetUsedSlotCount())) {
+		LuaError(l, "invalid unit slot %d", num);
 		return nullptr;
 	}
 	return &UnitManager->GetSlotUnit(num);
@@ -201,9 +202,19 @@ CUnit *CclGetUnitFromRef(lua_State *l)
 	const std::string_view value = LuaToString(l, -1);
 	unsigned int slot = to_number(value.substr(1), 16);
 	if (slot >= UnitManager->GetUsedSlotCount()) {
+		LuaError(l, "invalid unit reference");
 		return nullptr;
 	}
 	return &UnitManager->GetSlotUnit(slot);
+}
+
+static CUnit *CclGetMutableUnit(lua_State *l)
+{
+	CUnit *unit = CclGetUnit(l);
+	if (!unit || unit->Released || unit->Destroyed || unit->Orders.empty()) {
+		LuaError(l, "unit is not available for modification");
+	}
+	return unit;
 }
 
 
@@ -357,7 +368,12 @@ static int CclUnit(lua_State *l)
 		LuaError(l, "incorrect argument");
 	}
 
-	CUnit *unit = &UnitManager->GetSlotUnit(slot);
+	lua_pushvalue(l, 1);
+	CUnit *unit = CclGetUnit(l);
+	lua_pop(l, 1);
+	if (!unit) {
+		LuaError(l, "invalid unit reference");
+	}
 	bool hadType = unit->Type != nullptr;
 	CUnitType *type = nullptr;
 	CUnitType *seentype = nullptr;
@@ -635,7 +651,11 @@ static int CclUnit(lua_State *l)
 			unit->NewOrder = CclParseOrder(l, *unit);
 			lua_pop(l, 1);
 		} else if (value == "goal") {
-			unit->Goal = &UnitManager->GetSlotUnit(LuaToNumber(l, 2, j + 1));
+			const int goalSlot = LuaToNumber(l, 2, j + 1);
+			if (goalSlot < 0 || goalSlot >= static_cast<int>(UnitManager->GetUsedSlotCount())) {
+				LuaError(l, "invalid unit goal slot %d", goalSlot);
+			}
+			unit->Goal = &UnitManager->GetSlotUnit(goalSlot);
 		} else if (value == "auto-cast") {
 			const std::string_view s = LuaToString(l, 2, j + 1);
 			if (unit->AutoCastSpell.empty()) {
@@ -725,7 +745,7 @@ static int CclMoveUnit(lua_State *l)
 	}
 
 	lua_pushvalue(l, 1);
-	CUnit *unit = CclGetUnit(l);
+	CUnit *unit = CclGetMutableUnit(l);
 	lua_pop(l, 1);
 
 	Vec2i ipos;
@@ -780,7 +800,7 @@ static int CclRemoveUnit(lua_State *l)
 	lua_pushvalue(l, 1);
 	CUnit *unit = CclGetUnit(l);
 	lua_pop(l, 1);
-	if (unit) {
+	if (unit && !unit->Released && !unit->Destroyed && !unit->Orders.empty()) {
 		unit->Remove(nullptr);
 		LetUnitDie(*unit);
 	}
@@ -876,7 +896,7 @@ static int CclTransformUnit(lua_State *l)
 	lua_pushvalue(l, 2);
 	CUnitType *unittype = CclGetUnitType(l);
 	lua_pop(l, 1);
-	if (unittype && targetUnit) {
+	if (unittype && targetUnit && !targetUnit->Released && !targetUnit->Destroyed && !targetUnit->Orders.empty()) {
 		CommandUpgradeTo(*targetUnit, *unittype, EFlushMode::On, true);
 	}
 	lua_pushvalue(l, 1);
@@ -906,10 +926,12 @@ static int CclDamageUnit(lua_State *l)
 	const int attacker = LuaToNumber(l, 1);
 	CUnit *attackerUnit = nullptr;
 	if (attacker != -1) {
-		attackerUnit = &UnitManager->GetSlotUnit(attacker);
+		lua_pushvalue(l, 1);
+		attackerUnit = CclGetMutableUnit(l);
+		lua_pop(l, 1);
 	}
 	lua_pushvalue(l, 2);
-	CUnit *targetUnit = CclGetUnit(l);
+	CUnit *targetUnit = CclGetMutableUnit(l);
 	lua_pop(l, 1);
 	const int damage = LuaToNumber(l, 3);
 	HitUnit(attackerUnit, *targetUnit, damage);
@@ -931,7 +953,7 @@ static int CclSetResourcesHeld(lua_State *l)
 	}
 
 	lua_pushvalue(l, 1);
-	CUnit *unit = CclGetUnit(l);
+	CUnit *unit = CclGetMutableUnit(l);
 	lua_pop(l, 1);
 	const int value = LuaToNumber(l, 2);
 	unit->ResourcesHeld = value;
@@ -952,7 +974,7 @@ static int CclSetTeleportDestination(lua_State *l)
 	LuaCheckArgs(l, 2);
 
 	lua_pushvalue(l, 1);
-	CUnit *unit = CclGetUnit(l);
+	CUnit *unit = CclGetMutableUnit(l);
 	lua_pop(l, 1);
 	if (unit->Type->BoolFlag[TELEPORTER_INDEX].value == false) {
 		LuaError(l, "Unit not a teleporter");
@@ -960,7 +982,7 @@ static int CclSetTeleportDestination(lua_State *l)
 	lua_pushvalue(l, 2);
 	CUnit *dest = CclGetUnit(l);
 	lua_pop(l, 1);
-	if (dest->IsAliveOnMap()) {
+	if (dest && !dest->Released && !dest->Destroyed && dest->IsAliveOnMap()) {
 		unit->Goal = dest;
 	}
 
@@ -1037,7 +1059,8 @@ static int CclOrderUnitCommon(lua_State *l, bool network)
 	}
 	std::vector<CUnit *> table = Select(pos1, pos2);
 	for (CUnit *unit : table) {
-		if (unitValidator(*unit) && unitPlayerValidator(*unit)) {
+		if (!unit->Released && !unit->Destroyed && !unit->Orders.empty()
+			&& unitValidator(*unit) && unitPlayerValidator(*unit)) {
 			if (order == "move") {
 				if (network) {
 					SendCommandMove(*unit, (dpos1 + dpos2) / 2, EFlushMode::On);
@@ -1275,8 +1298,14 @@ static int CclGetUnitsAroundUnit(lua_State *l)
 		LuaError(l, "incorrect argument\n");
 	}
 
-	const int slot = LuaToNumber(l, 1);
-	const CUnit &unit = UnitManager->GetSlotUnit(slot);
+	lua_pushvalue(l, 1);
+	const CUnit *unitPtr = CclGetUnit(l);
+	lua_pop(l, 1);
+	if (!unitPtr) {
+		lua_pushnil(l);
+		return 1;
+	}
+	const CUnit &unit = *unitPtr;
 	const int range = LuaToNumber(l, 2);
 	bool allUnits = false;
 	if (nargs == 3) {
@@ -1312,6 +1341,10 @@ static int CclGetUnitBoolFlag(lua_State *l)
 	lua_pushvalue(l, 1);
 	const CUnit *unit = CclGetUnit(l);
 	lua_pop(l, 1);
+	if (!unit) {
+		lua_pushnil(l);
+		return 1;
+	}
 
 	const std::string_view value = LuaToString(l, 2);
 	int index = UnitTypeVar.BoolFlagNameLookup[value];// User bool flags
@@ -1352,6 +1385,7 @@ static int CclGetUnitVariable(lua_State *l)
 	lua_pushvalue(l, 1);
 	CUnit *unit = CclGetUnit(l);
 	if (unit == nullptr) {
+		lua_pushnil(l);
 		return 1;
 	}
 	UpdateUnitVariables(*unit);
@@ -1472,7 +1506,7 @@ static int CclSetUnitVariable(lua_State *l)
 	Assert(nargs >= 3 && nargs <= 5);
 
 	lua_pushvalue(l, 1);
-	CUnit *unit = CclGetUnit(l);
+	CUnit *unit = CclGetMutableUnit(l);
 	lua_pop(l, 1);
 	const std::string_view name = LuaToString(l, 2);
 	int value = 0;
@@ -1625,7 +1659,7 @@ static int CclSelectSingleUnit(lua_State *l)
 	const int nargs = lua_gettop(l);
 	Assert(nargs == 1);
 	lua_pushvalue(l, 1);
-	CUnit *unit = CclGetUnit(l);
+	CUnit *unit = CclGetMutableUnit(l);
 	lua_pop(l, 1);
 	SelectSingleUnit(*unit);
 	SelectionChanged();
@@ -1652,7 +1686,7 @@ static int CclFindNextResource(lua_State *l)
 	}
 
 	lua_pushvalue(l, 1);
-	CUnit *unit = CclGetUnit(l);
+	CUnit *unit = CclGetMutableUnit(l);
 	lua_pop(l, 1);
 
 	lua_pushvalue(l, 2);
@@ -1707,7 +1741,7 @@ static int CclTurnTowardsLocation(lua_State *l)
 	LuaCheckArgs(l, 2);
 
 	lua_pushvalue(l, 1);
-	CUnit *unit = CclGetUnit(l);
+	CUnit *unit = CclGetMutableUnit(l);
 	lua_pop(l, 1);
 
 	Vec2i dir;
@@ -1716,7 +1750,7 @@ static int CclTurnTowardsLocation(lua_State *l)
 		dir = dir - unit->tilePos;
 	} else {
 		lua_pushvalue(l, 2);
-		CUnit *target = CclGetUnit(l);
+		CUnit *target = CclGetMutableUnit(l);
 		lua_pop(l, 1);
 		dir = target->tilePos + target->Type->GetHalfTileSize() - unit->tilePos;
 	}

@@ -24,6 +24,7 @@
 #include "fov.h"
 #include "map.h"
 #include "player.h"
+#include "script.h"
 #include "settings.h"
 #include "stratagus.h"
 #include "unit.h"
@@ -196,6 +197,27 @@ struct FogStressEnv
 		MapUnmarkUnitSight(unit);
 		unit.CurrentSightRange = range;
 		MapMarkUnitSight(unit);
+	}
+};
+
+struct LuaUnitFixture
+{
+	LuaUnitFixture()
+	{
+		if (Lua) {
+			lua_close(Lua);
+			Lua = nullptr;
+		}
+		InitLua();
+		UnitCclRegister();
+	}
+
+	~LuaUnitFixture()
+	{
+		if (Lua) {
+			lua_close(Lua);
+			Lua = nullptr;
+		}
 	}
 };
 
@@ -448,6 +470,33 @@ TEST_CASE("UpdateUnitVariables tolerates a unit without orders")
 	// under AddressSanitizer).
 	UpdateUnitVariables(unit);
 	CHECK(unit.Variable[SHIELDPERMEABILITY_INDEX].Max == 100);
+}
+
+TEST_CASE("Lua rejects invalid and released unit mutations")
+{
+	FogStressEnv env;
+	CUnitType &type = env.MakeType(false);
+	for (auto &stats : type.Stats) {
+		stats.Variables.resize(UnitTypeVar.GetNumberVariable());
+	}
+	CUnit *unit = MakeUnit(type, &Players[0]);
+	REQUIRE(unit != nullptr);
+	const int slot = UnitNumber(*unit);
+	unit->Release();
+	REQUIRE(unit->Released);
+	REQUIRE(unit->Orders.empty());
+
+	LuaUnitFixture lua;
+	CHECK(luaL_dostring(Lua, "MoveUnit(999, {1, 1})") != 0);
+	CHECK(luaL_dostring(Lua, "MoveUnit('3ff', {1, 1})") != 0);
+	const std::string releasedMove = "MoveUnit(" + std::to_string(slot) + ", {1, 1})";
+	CHECK(luaL_dostring(Lua, releasedMove.c_str()) != 0);
+	CHECK(unit->Removed == 1);
+	CHECK(unit->Destroyed == 1);
+
+	// Read-only queries of a released unit remain valid.
+	const std::string readReleased = "assert(GetUnitVariable(" + std::to_string(slot) + ", 'ResourcesHeld') == 0)";
+	CHECK(luaL_dostring(Lua, readReleased.c_str()) == 0);
 }
 
 TEST_CASE("Shadow-casting FoV cache on a map taller than wide")
