@@ -982,7 +982,7 @@ static int CclSetTeleportDestination(lua_State *l)
 **		<strong>OrderUnit</strong>(1,"unit-human-transport",{94,0},{80,9},"move")
 **		<strong>OrderUnit</strong>(1,"unit-peasant",{94,0},{80,9},"build","unit-farm")</code></div>
 */
-static int CclOrderUnit(lua_State *l)
+static int CclOrderUnitCommon(lua_State *l, bool network)
 {
 	const int nargs = lua_gettop(l);
 	if (nargs < 5 || nargs > 6) {
@@ -1032,18 +1032,33 @@ static int CclOrderUnit(lua_State *l)
 		buildType = CclGetUnitType(l);
 		lua_pop(l, 1);
 	}
+	if (network && order != "move" && order != "stop" && order != "attack") {
+		LuaError(l, "SendOrderUnit supports only the move, stop and attack orders");
+	}
 	std::vector<CUnit *> table = Select(pos1, pos2);
 	for (CUnit *unit : table) {
 		if (unitValidator(*unit) && unitPlayerValidator(*unit)) {
 			if (order == "move") {
-				CommandMove(*unit, (dpos1 + dpos2) / 2, EFlushMode::On);
+				if (network) {
+					SendCommandMove(*unit, (dpos1 + dpos2) / 2, EFlushMode::On);
+				} else {
+					CommandMove(*unit, (dpos1 + dpos2) / 2, EFlushMode::On);
+				}
 			} else if (order == "stop") {
-				CommandStopUnit(*unit); //Stop the unit
+				if (network) {
+					SendCommandStopUnit(*unit);
+				} else {
+					CommandStopUnit(*unit); //Stop the unit
+				}
 			} else if (order == "stand-ground") {
 				CommandStandGround(*unit, EFlushMode::Off); //Stand and flush every order
 			} else if (order == "attack") {
 				CUnit *attack = TargetOnMap(*unit, dpos1, dpos2);
-				CommandAttack(*unit, (dpos1 + dpos2) / 2, attack, EFlushMode::On);
+				if (network) {
+					SendCommandAttack(*unit, (dpos1 + dpos2) / 2, attack, EFlushMode::On);
+				} else {
+					CommandAttack(*unit, (dpos1 + dpos2) / 2, attack, EFlushMode::On);
+				}
 			} else if (order == "resource") {
 				CUnit *resource = TargetOnMap(*unit, dpos1, dpos2);
 				if (resource != nullptr) {
@@ -1064,6 +1079,38 @@ static int CclOrderUnit(lua_State *l)
 		}
 	}
 	return 0;
+}
+
+static int CclOrderUnit(lua_State *l)
+{
+	return CclOrderUnitCommon(l, false);
+}
+
+/**
+** <b>Description</b>
+**
+**  Order a unit like OrderUnit, but as a network command issued by the
+**  local player instead of a local execution. Map triggers run on every
+**  client, so OrderUnit (local execution on all clients) is the right
+**  choice for scripted gameplay; SendOrderUnit models what a player's
+**  mouse does: exactly one client sends the command and every client then
+**  executes - or rejects - it together. Callers MUST gate it on
+**  GetThisPlayer(). Supports the orders "move", "stop" and "attack".
+**
+**  @param l  Lua state.
+**
+**  SendOrderUnit(player, unit-type, start_loc, dest_loc, order)
+**
+** Example:
+**
+** <div class="example"><code>-- on the client of player 1 only, move player 0's unit
+**		if GetThisPlayer() == 1 then
+**			<strong>SendOrderUnit</strong>(0, "unit-footman", {14, 16}, {14, 26}, "move")
+**		end</code></div>
+*/
+static int CclSendOrderUnit(lua_State *l)
+{
+	return CclOrderUnitCommon(l, true);
 }
 
 /**
@@ -1699,6 +1746,7 @@ void UnitCclRegister()
 	lua_register(Lua, "SetResourcesHeld", CclSetResourcesHeld);
 	lua_register(Lua, "SetTeleportDestination", CclSetTeleportDestination);
 	lua_register(Lua, "OrderUnit", CclOrderUnit);
+	lua_register(Lua, "SendOrderUnit", CclSendOrderUnit);
 	lua_register(Lua, "KillUnit", CclKillUnit);
 	lua_register(Lua, "KillUnitAt", CclKillUnitAt);
 	lua_register(Lua, "FindNextResource", CclFindNextResource);
