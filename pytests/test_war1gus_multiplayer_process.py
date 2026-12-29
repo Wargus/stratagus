@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import terminate_process, write_war1gus_preferences
+from helpers import CRASH_MARKERS, terminate_process, write_war1gus_preferences
 
 
 def _read(path: Path) -> str:
@@ -145,11 +145,6 @@ def test_war1gus_command_line_multiplayer_host_and_client_run_sync_stress_map(
         "sent bad command",
         "unknown unittype",
         "pytest_war1_joining_map_settings_error",
-        "segmentation fault",
-        "aborted",
-        "addresssanitizer",
-        "undefinedbehaviorsanitizer",
-        "runtime error",
-        "aborting",
+        *CRASH_MARKERS,
     ):
         assert marker not in combined

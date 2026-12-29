@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from helpers import terminate_process, write_timeless_tales_preferences
+from helpers import CRASH_MARKERS, terminate_process, write_timeless_tales_preferences
 
 
 def _read(path: Path) -> str:
@@ -102,12 +102,7 @@ def _assert_no_runtime_failures(combined: str) -> None:
         "sent bad command",
         "can't load the graphic",
         "unknown unittype",
-        "segmentation fault",
-        "aborted",
-        "addresssanitizer",
-        "undefinedbehaviorsanitizer",
-        "runtime error",
-        "aborting",
+        *CRASH_MARKERS,
     ):
         assert marker not in combined
 

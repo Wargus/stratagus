@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from helpers import terminate_process, write_wargus_preferences
+from helpers import CRASH_MARKERS, terminate_process, write_wargus_preferences
 
 
 def _read(path: Path) -> str:
@@ -242,7 +242,7 @@ def _run_command_line_multiplayer(
                 assert client.poll() in (None, 0), _combined_logs(logs)
 
         combined = _combined_logs(logs).lower()
-        for marker in ("network out of sync", "sent bad command", "unknown unittype", "segmentation fault", "aborted", "addresssanitizer", "undefinedbehaviorsanitizer", "runtime error", "aborting"):
+        for marker in ("network out of sync", "sent bad command", "unknown unittype", *CRASH_MARKERS):
             assert marker not in combined
     finally:
         for client in clients:
@@ -250,7 +250,7 @@ def _run_command_line_multiplayer(
         terminate_process(host)
 
     combined = _combined_logs(logs).lower()
-    for marker in ("network out of sync", "sent bad command", "unknown unittype", "segmentation fault", "aborted", "addresssanitizer", "undefinedbehaviorsanitizer", "runtime error", "aborting"):
+    for marker in ("network out of sync", "sent bad command", "unknown unittype", *CRASH_MARKERS):
         assert marker not in combined
     return _read(host_out), [_read(path) for path in client_outs]
 

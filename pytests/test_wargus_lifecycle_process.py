@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import write_wargus_preferences
+from helpers import CRASH_MARKERS, write_wargus_preferences
 
 
 def _read(path: Path) -> str:
@@ -18,13 +18,8 @@ def _assert_no_crash_markers(combined: str) -> None:
         "stratagus failed to load game data",
         "double free",
         "corruption",
-        "segmentation fault",
-        "aborted",
         "invalid pointer",
-        "addresssanitizer",
-        "undefinedbehaviorsanitizer",
-        "runtime error",
-        "aborting",
+        *CRASH_MARKERS,
     ):
         assert marker not in combined
 
