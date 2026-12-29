@@ -382,12 +382,12 @@ static void AStarPrepare()
 /**
 **  Clean up A*
 */
-static void CostMoveToCacheCleanUp();
 static void AStarCleanUp()
 {
 	ProfileBegin("AStarCleanUp");
 	AStarPrepare();
-	CostMoveToCacheCleanUp();
+	// CostMoveToCache is reset at AStarFindPath entry, before the simple-path
+	// check reads it; no second fill needed here.
 	ProfileEnd("AStarCleanUp");
 }
 
