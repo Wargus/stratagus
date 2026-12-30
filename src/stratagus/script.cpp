@@ -46,6 +46,7 @@
 #include "ui.h"
 #include "unit.h"
 
+#include <cstdio>
 #include <optional>
 #include <set>
 #include <signal.h>
@@ -2003,11 +2004,15 @@ static int CclRestartStratagus(lua_State *l)
 	STARTUPINFOW startupInfo{};
 	startupInfo.cb = sizeof(startupInfo);
 	PROCESS_INFORMATION processInfo{};
+	// Flush buffered output before the restarted process reopens the log files.
+	fflush(nullptr);
 	if (CreateProcessW(executable_path.c_str(),
 	                   commandLine.data(),
 	                   nullptr,
 	                   nullptr,
-	                   TRUE,
+	                   // The child reopens stdout/stderr itself; no handles need
+	                   // to be inherited.
+	                   FALSE,
 	                   0,
 	                   nullptr,
 	                   nullptr,
