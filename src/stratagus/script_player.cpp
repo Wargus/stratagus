@@ -101,6 +101,10 @@ static int CclPlayer(lua_State *l)
 		NumPlayers = i + 1;
 	}
 
+	// Shared-vision setters use the other player's index while loading.
+	for (int p = 0; p < PlayerMax; ++p) {
+		Players[p].Index = p;
+	}
 	player.Load(l);
 	return 0;
 }

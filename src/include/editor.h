@@ -210,6 +210,9 @@ extern CEditor Editor;
 /// Start the editor
 extern void StartEditor(const char *filename);
 
+/// Release editor controls before GUISan is torn down
+extern void EditorClearControls();
+
 /// Editor main event loop
 extern void EditorMainLoop();
 /// Update editor display

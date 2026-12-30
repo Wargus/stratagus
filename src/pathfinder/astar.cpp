@@ -382,12 +382,12 @@ static void AStarPrepare()
 /**
 **  Clean up A*
 */
-static void CostMoveToCacheCleanUp();
 static void AStarCleanUp()
 {
 	ProfileBegin("AStarCleanUp");
 	AStarPrepare();
-	CostMoveToCacheCleanUp();
+	// CostMoveToCache is reset at AStarFindPath entry, before the simple-path
+	// check reads it; no second fill needed here.
 	ProfileEnd("AStarCleanUp");
 }
 
@@ -974,6 +974,16 @@ int AStarFindPath(const Vec2i &startPos, const Vec2i &goalPosIn, int gw, int gh,
 				  int tilesizex, int tilesizey, int minrange, int maxrange,
 				  char *path, int pathlen, const CUnit &unit)
 {
+	const int goalWidth = std::max(gw, 1);
+	const int goalHeight = std::max(gh, 1);
+	if (!Map.Info.IsPointOnMap(startPos) || !Map.Info.IsPointOnMap(goalPosIn)
+		|| goalPosIn.x > Map.Info.MapWidth - goalWidth
+		|| goalPosIn.y > Map.Info.MapHeight - goalHeight
+		|| tilesizex <= 0 || tilesizey <= 0
+		|| tilesizex > Map.Info.MapWidth || tilesizey > Map.Info.MapHeight) {
+		return PF_UNREACHABLE;
+	}
+
 	Assert(Map.Info.IsPointOnMap(startPos));
 
 	ProfileBegin("AStarFindPath");
@@ -997,6 +1007,9 @@ int AStarFindPath(const Vec2i &startPos, const Vec2i &goalPosIn, int gw, int gh,
 
 	AStarGoalX = goalPos.x;
 	AStarGoalY = goalPos.y;
+
+	// CostMoveToCache depends on the unit and current map state.
+	CostMoveToCacheCleanUp();
 
 	//  Check for simple cases first
 	int ret = AStarFindSimplePath(startPos, goalPos, gw, gh, tilesizex, tilesizey,

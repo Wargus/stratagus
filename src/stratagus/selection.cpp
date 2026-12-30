@@ -261,10 +261,14 @@ void UnSelectUnit(CUnit &unit)
 		for (int i = 0; i < PlayerMax; ++i) {
 			if (unit.TeamSelected & (1 << i)) {
 				size_t j;
-				for (j = 0; TeamSelected[i][j] != &unit; ++i) {
+				for (j = 0; j < TeamSelected[i].size() && TeamSelected[i][j] != &unit; ++j) {
 					// Empty
 				}
 				Assert(j < TeamSelected[i].size());
+				if (j == TeamSelected[i].size()) {
+					unit.TeamSelected &= ~(1 << i);
+					continue;
+				}
 
 				std::swap(TeamSelected[i][j], TeamSelected[i].back());
 				TeamSelected[i].pop_back();

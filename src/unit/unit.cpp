@@ -530,7 +530,9 @@ void CUnit::Release(bool final)
 
 UnitAction CUnit::CurrentAction() const
 {
-	return (CurrentOrder()->Action);
+	// CUnit::Release clears Orders; scripts and damage formulas can still
+	// query such units by slot, so never dereference a missing order.
+	return Orders.empty() ? UnitAction::NoAction : CurrentOrder()->Action;
 }
 
 void CUnit::ClearAction()

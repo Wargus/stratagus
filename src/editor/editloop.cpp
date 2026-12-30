@@ -149,7 +149,7 @@ static std::unique_ptr<CBrushControlsUI> brushesCtrlUI;
 **  Release the memory allocated for the editor's controls
 **  in the correct order
 */
-static void EditorClearControls()
+void EditorClearControls()
 {
 	brushesCtrlUI.reset();
 	toolDropdown.reset();

@@ -5,6 +5,18 @@ from pathlib import Path
 from typing import Any
 
 
+# Crash/sanitizer markers common to every process-based test; scan the
+# game output lowercased. Per-test lists add their own specific markers.
+CRASH_MARKERS = (
+    "segmentation fault",
+    "aborted",
+    "aborting",
+    "addresssanitizer",
+    "undefinedbehaviorsanitizer",
+    "runtime error",
+)
+
+
 def terminate_process(proc: subprocess.Popen, timeout: float = 5) -> None:
     if proc.poll() is not None:
         return

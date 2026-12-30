@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import shutil
 import socket
 import subprocess
 import time
@@ -8,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from helpers import terminate_process, write_wargus_preferences
+from helpers import CRASH_MARKERS, terminate_process, write_wargus_preferences
 
 
 def _read(path: Path) -> str:
@@ -21,10 +23,33 @@ def _free_udp_port() -> int:
         return sock.getsockname()[1]
 
 
+# Leak reports at process exit come from startup allocations (GUI buttons)
+# and the reference builds these tests target run without ASan; real memory
+# bugs still abort mid-run and fail the marker scan.
+os.environ.setdefault("ASAN_OPTIONS", "detect_leaks=0")
+
+
+def _asan_runtime(binary: str) -> str | None:
+    # stdbuf's LD_PRELOAD pushes the ASan runtime out of first place, which
+    # ASan aborts on; preload the libasan reported by ldd to fix the order.
+    try:
+        out = subprocess.run(["ldd", binary], capture_output=True, text=True, timeout=10).stdout
+    except OSError:
+        return None
+    return next((w for w in out.split() if "libasan" in w and w.startswith("/")), None)
+
+
 def _launch(cmd: list[str], *, cwd: Path, env: dict[str, str], stdout: Path, stderr: Path) -> subprocess.Popen:
+    # Marker asserts read the logs after terminate_process(), whose SIGKILL
+    # fallback loses block-buffered stdout; line-buffer when stdbuf exists.
+    launch_env = dict(env)
+    if stdbuf := shutil.which("stdbuf"):
+        if asan := _asan_runtime(cmd[0]):
+            launch_env["LD_PRELOAD"] = ":".join(filter(None, [asan, launch_env.get("LD_PRELOAD", "")]))
+        cmd = [stdbuf, "-o0", "-e0", *cmd]
     with stdout.open("wb") as out, stderr.open("wb") as err:
         try:
-            return subprocess.Popen(cmd, cwd=cwd, env=env, stdout=out, stderr=err)
+            return subprocess.Popen(cmd, cwd=cwd, env=launch_env, stdout=out, stderr=err)
         finally:
             if pos := env.get("SDL_VIDEO_WINDOW_POS"):
                 env["SDL_VIDEO_WINDOW_POS"] = ",".join(str(int(c) + 640) for c in pos.split(","))
@@ -216,16 +241,16 @@ def _run_command_line_multiplayer(
             for client in clients:
                 assert client.poll() in (None, 0), _combined_logs(logs)
 
-        combined = _combined_logs(logs)
-        for marker in ("Network out of sync", "sent bad command", "Unknown unitType", "Segmentation fault", "Aborted"):
+        combined = _combined_logs(logs).lower()
+        for marker in ("network out of sync", "sent bad command", "unknown unittype", *CRASH_MARKERS):
             assert marker not in combined
     finally:
         for client in clients:
             terminate_process(client)
         terminate_process(host)
 
-    combined = _combined_logs(logs)
-    for marker in ("Network out of sync", "sent bad command", "Unknown unitType", "Segmentation fault", "Aborted"):
+    combined = _combined_logs(logs).lower()
+    for marker in ("network out of sync", "sent bad command", "unknown unittype", *CRASH_MARKERS):
         assert marker not in combined
     return _read(host_out), [_read(path) for path in client_outs]
 
@@ -309,6 +334,116 @@ def test_wargus_multiplayer_sync_stress_map_runs_without_desync(
     assert "PYTEST_SYNC_STRESS_REINFORCEMENTS" in host_output
     assert "PYTEST_SYNC_STRESS_GOLD_EXHAUSTED" in host_output
     assert "PYTEST_SYNC_STRESS_SECOND_ATTACK" in host_output
+
+
+@pytest.mark.gui
+@pytest.mark.cross
+@pytest.mark.slow
+def test_wargus_multiplayer_shared_vision_stress_map_runs_without_desync(
+    repo_root: Path,
+    stratagus_pair: tuple[dict, dict],
+    extracted_wargus_data: Path,
+    gui_env,
+    tmp_path: Path,
+):
+    # Covers the shared-vision / fog-of-war surface from Wargus/wargus#539:
+    # repeated in-game shared-vision toggles between two human players while
+    # their units harvest, move and fight. The runner fails on "network out
+    # of sync" and sanitizer reports.
+    host_output, _client_outputs = _run_command_line_multiplayer(
+        repo_root=repo_root,
+        stratagus_pair=stratagus_pair,
+        extracted_wargus_data=extracted_wargus_data,
+        gui_env=gui_env,
+        tmp_path=tmp_path,
+        map_name="maps/test/(2)pytest-shared-vision-stress.smp",
+        run_after_start_seconds=150,
+    )
+
+    assert "PYTEST_SHARED_VISION_STRESS_LOADED" in host_output
+    assert "PYTEST_SHARED_VISION_STRESS_OPENING_ORDERS" in host_output
+    assert host_output.count("PYTEST_SHARED_VISION_STRESS_TOGGLE") >= 20
+    assert host_output.count("PYTEST_SHARED_VISION_STRESS_WAVE") >= 3
+    assert "PYTEST_SHARED_VISION_STRESS_MINE_EXHAUSTED" in host_output
+    assert "PYTEST_SHARED_VISION_STRESS_LONG_RUN_REACHED" in host_output
+
+
+@pytest.mark.gui
+@pytest.mark.cross
+@pytest.mark.slow
+def test_wargus_multiplayer_command_authority_map(
+    repo_root: Path,
+    stratagus_pair: tuple[dict, dict],
+    extracted_wargus_data: Path,
+    gui_env,
+    tmp_path: Path,
+):
+    # Covers the network command gate from Wargus/wargus#539. On this map,
+    # player 1's client issues a move order for player 0's footman via
+    # SendOrderUnit (a real network command, like a mouse click):
+    # - while the players are at war on distinct lobby teams, every client
+    #   (the sender included) must reject the order - before the fix the
+    #   issuing client executed it alone and diverged;
+    # - after an in-game alliance, every client must execute it.
+    # The runner fails on "network out of sync", "sent bad command" and
+    # sanitizer reports; the per-client RESULT markers below additionally
+    # pin the executed/rejected outcome on both peers.
+    host_output, client_outputs = _run_command_line_multiplayer(
+        repo_root=repo_root,
+        stratagus_pair=stratagus_pair,
+        extracted_wargus_data=extracted_wargus_data,
+        gui_env=gui_env,
+        tmp_path=tmp_path,
+        map_name="maps/test/(2)pytest-allied-commands.smp",
+        run_after_start_seconds=170,
+    )
+    client_output = client_outputs[0]
+
+    assert "PYTEST_ALLIED_COMMANDS_LOADED" in host_output
+
+    # Which process runs as which player index is assigned by the lobby, so
+    # assert the sender marker appears on exactly one side: the one whose
+    # GetThisPlayer() is 1. It orders player 0's footman.
+    def sent_in(output: str) -> bool:
+        return "PYTEST_AC_ENEMY_ORDER_SENT" in output
+
+    assert sent_in(host_output) != sent_in(client_output)
+    # ...and the rejected order must not have moved the unit on either side.
+    for output in (host_output, client_output):
+        assert "PYTEST_AC_ENEMY_ORDER_RESULT home=1 away=0" in output
+
+    # Phase B: allied - the same order now runs everywhere, including the
+    # client that did not issue it.
+    ally_sent = [o for o in (host_output, client_output) if "PYTEST_AC_ALLY_ORDER_SENT" in o]
+    assert len(ally_sent) == 1
+    for output in (host_output, client_output):
+        assert "PYTEST_AC_ALLY_ORDER_RESULT arrived=1" in output
+        assert "PYTEST_AC_DONE" in output
+
+    # Phase C: betrayal while the commanded footman is still walking, shared
+    # vision toggled across the split, a forbidden order from the ex-ally, and
+    # a stop issued after re-alliance. Selection-style control of ex-allied
+    # units must neither corrupt nor diverge the simulation.
+    for output in (host_output, client_output):
+        assert "PYTEST_AC_BETRAYED" in output
+        assert "PYTEST_AC_REALLIED" in output
+    for marker in ("PYTEST_AC_LONG_ORDER_SENT", "PYTEST_AC_EX_ORDER_SENT", "PYTEST_AC_STOP_SENT"):
+        assert sum(marker in o for o in (host_output, client_output)) == 1
+
+    # The census lines are the desync oracle: both clients must agree on the
+    # world state at every checkpoint, and the rejected ex-allied order must
+    # never have moved the footman to its forbidden destination.
+    def census_lines(output: str) -> list[str]:
+        return sorted(
+            line for line in output.splitlines() if "PYTEST_AC_CENSUS" in line)
+
+    host_census = census_lines(host_output)
+    client_census = census_lines(client_output)
+    assert len(host_census) >= 2
+    assert host_census == client_census
+    for line in host_census:
+        assert "banned=0" in line
+        assert "foot=1" in line
 
 
 @pytest.mark.gui

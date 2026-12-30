@@ -398,6 +398,9 @@ void Exit(int err)
 		StopGame(GameExit);
 		return;
 	}
+	if (Editor.Running != EditorNotRunning) {
+		EditorClearControls();
+	}
 	GameCycle = 0;
 	StopMusic();
 	QuitSound();

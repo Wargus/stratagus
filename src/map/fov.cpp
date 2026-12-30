@@ -433,7 +433,9 @@ void CFieldOfView::PrepareCache(const Vec2i pos, const uint16_t width, const uin
 {
 	/// Init cache table if it's uninitialized yet
 	if (!MarkedTilesCache.size()) {
-		MarkedTilesCache.resize(Map.Info.MapWidth * Map.Info.MapWidth);
+		// Indexed as x + y * MapWidth, so the table must cover the full map;
+		// Width*Width overruns the vector on maps taller than wide.
+		MarkedTilesCache.resize(static_cast<size_t>(Map.Info.MapWidth) * Map.Info.MapHeight);
 		std::fill_n(MarkedTilesCache.begin(), MarkedTilesCache.size(), 0);
 	}
 	/// Clean cache for sight-sized frame

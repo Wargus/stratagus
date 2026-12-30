@@ -15,7 +15,7 @@ if LoadBuffer("scripts/lists/maps/For the Motherland") ~= nil then
   end
   RunSinglePlayerGameMenu = function()
     print("PYTEST_SAVEGAME_MOTHERLAND_MENU_SUPPRESSED")
-    io.stdout:flush()
+    if io and io.stdout then io.stdout:flush() end
   end
   local previous_get_map_info = GetMapInfo
   GetMapInfo = function()
@@ -40,26 +40,26 @@ Load = function(path, ...)
     end
     if script ~= nil then
       print("PYTEST_SAVEGAME_BRIEFING_STRIPPED " .. tostring(path))
-      io.stdout:flush()
+      if io and io.stdout then io.stdout:flush() end
       assert(loadstring(script, path))()
       return
     end
     print("PYTEST_SAVEGAME_BRIEFING_SUPPRESSING " .. tostring(path))
-    io.stdout:flush()
+    if io and io.stdout then io.stdout:flush() end
   end
   return PytestLoad(path, ...)
 end
 
 Briefing = function()
   print("PYTEST_SAVEGAME_BRIEFING_SUPPRESSED")
-  io.stdout:flush()
+  if io and io.stdout then io.stdout:flush() end
 end
 
 CustomStartup = function()
   print("PYTEST_SAVEGAME_START " .. tostring(ARGS))
-  io.stdout:flush()
+  if io and io.stdout then io.stdout:flush() end
   StartSavedGame(ARGS)
   print("PYTEST_SAVEGAME_DONE " .. tostring(GameResult))
-  io.stdout:flush()
+  if io and io.stdout then io.stdout:flush() end
   Exit(0)
 end

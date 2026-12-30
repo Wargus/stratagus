@@ -181,6 +181,12 @@ static CUnit *CclGetUnit(lua_State *l)
 		}
 		return nullptr;
 	}
+	// Lua may hold slot numbers of units that were released long ago; never
+	// index outside the slot table.
+	if (num < 0 || num >= static_cast<int>(UnitManager->GetUsedSlotCount())) {
+		LuaError(l, "invalid unit slot %d", num);
+		return nullptr;
+	}
 	return &UnitManager->GetSlotUnit(num);
 }
 
@@ -195,8 +201,20 @@ CUnit *CclGetUnitFromRef(lua_State *l)
 {
 	const std::string_view value = LuaToString(l, -1);
 	unsigned int slot = to_number(value.substr(1), 16);
-	Assert(slot < UnitManager->GetUsedSlotCount());
+	if (slot >= UnitManager->GetUsedSlotCount()) {
+		LuaError(l, "invalid unit reference");
+		return nullptr;
+	}
 	return &UnitManager->GetSlotUnit(slot);
+}
+
+static CUnit *CclGetMutableUnit(lua_State *l)
+{
+	CUnit *unit = CclGetUnit(l);
+	if (!unit || unit->Released || unit->Destroyed || unit->Orders.empty()) {
+		LuaError(l, "unit is not available for modification");
+	}
+	return unit;
 }
 
 
@@ -350,7 +368,12 @@ static int CclUnit(lua_State *l)
 		LuaError(l, "incorrect argument");
 	}
 
-	CUnit *unit = &UnitManager->GetSlotUnit(slot);
+	lua_pushvalue(l, 1);
+	CUnit *unit = CclGetUnit(l);
+	lua_pop(l, 1);
+	if (!unit) {
+		LuaError(l, "invalid unit reference");
+	}
 	bool hadType = unit->Type != nullptr;
 	CUnitType *type = nullptr;
 	CUnitType *seentype = nullptr;
@@ -628,7 +651,11 @@ static int CclUnit(lua_State *l)
 			unit->NewOrder = CclParseOrder(l, *unit);
 			lua_pop(l, 1);
 		} else if (value == "goal") {
-			unit->Goal = &UnitManager->GetSlotUnit(LuaToNumber(l, 2, j + 1));
+			const int goalSlot = LuaToNumber(l, 2, j + 1);
+			if (goalSlot < 0 || goalSlot >= static_cast<int>(UnitManager->GetUsedSlotCount())) {
+				LuaError(l, "invalid unit goal slot %d", goalSlot);
+			}
+			unit->Goal = &UnitManager->GetSlotUnit(goalSlot);
 		} else if (value == "auto-cast") {
 			const std::string_view s = LuaToString(l, 2, j + 1);
 			if (unit->AutoCastSpell.empty()) {
@@ -718,7 +745,7 @@ static int CclMoveUnit(lua_State *l)
 	}
 
 	lua_pushvalue(l, 1);
-	CUnit *unit = CclGetUnit(l);
+	CUnit *unit = CclGetMutableUnit(l);
 	lua_pop(l, 1);
 
 	Vec2i ipos;
@@ -773,7 +800,7 @@ static int CclRemoveUnit(lua_State *l)
 	lua_pushvalue(l, 1);
 	CUnit *unit = CclGetUnit(l);
 	lua_pop(l, 1);
-	if (unit) {
+	if (unit && !unit->Released && !unit->Destroyed && !unit->Orders.empty()) {
 		unit->Remove(nullptr);
 		LetUnitDie(*unit);
 	}
@@ -869,7 +896,7 @@ static int CclTransformUnit(lua_State *l)
 	lua_pushvalue(l, 2);
 	CUnitType *unittype = CclGetUnitType(l);
 	lua_pop(l, 1);
-	if (unittype && targetUnit) {
+	if (unittype && targetUnit && !targetUnit->Released && !targetUnit->Destroyed && !targetUnit->Orders.empty()) {
 		CommandUpgradeTo(*targetUnit, *unittype, EFlushMode::On, true);
 	}
 	lua_pushvalue(l, 1);
@@ -899,10 +926,14 @@ static int CclDamageUnit(lua_State *l)
 	const int attacker = LuaToNumber(l, 1);
 	CUnit *attackerUnit = nullptr;
 	if (attacker != -1) {
-		attackerUnit = &UnitManager->GetSlotUnit(attacker);
+		// The attacker is only read for kill credit, not modified; a dying
+		// attacker must still deal damage.
+		lua_pushvalue(l, 1);
+		attackerUnit = CclGetUnit(l);
+		lua_pop(l, 1);
 	}
 	lua_pushvalue(l, 2);
-	CUnit *targetUnit = CclGetUnit(l);
+	CUnit *targetUnit = CclGetMutableUnit(l);
 	lua_pop(l, 1);
 	const int damage = LuaToNumber(l, 3);
 	HitUnit(attackerUnit, *targetUnit, damage);
@@ -924,7 +955,7 @@ static int CclSetResourcesHeld(lua_State *l)
 	}
 
 	lua_pushvalue(l, 1);
-	CUnit *unit = CclGetUnit(l);
+	CUnit *unit = CclGetMutableUnit(l);
 	lua_pop(l, 1);
 	const int value = LuaToNumber(l, 2);
 	unit->ResourcesHeld = value;
@@ -945,7 +976,7 @@ static int CclSetTeleportDestination(lua_State *l)
 	LuaCheckArgs(l, 2);
 
 	lua_pushvalue(l, 1);
-	CUnit *unit = CclGetUnit(l);
+	CUnit *unit = CclGetMutableUnit(l);
 	lua_pop(l, 1);
 	if (unit->Type->BoolFlag[TELEPORTER_INDEX].value == false) {
 		LuaError(l, "Unit not a teleporter");
@@ -953,7 +984,7 @@ static int CclSetTeleportDestination(lua_State *l)
 	lua_pushvalue(l, 2);
 	CUnit *dest = CclGetUnit(l);
 	lua_pop(l, 1);
-	if (dest->IsAliveOnMap()) {
+	if (dest && !dest->Released && !dest->Destroyed && dest->IsAliveOnMap()) {
 		unit->Goal = dest;
 	}
 
@@ -975,7 +1006,7 @@ static int CclSetTeleportDestination(lua_State *l)
 **		<strong>OrderUnit</strong>(1,"unit-human-transport",{94,0},{80,9},"move")
 **		<strong>OrderUnit</strong>(1,"unit-peasant",{94,0},{80,9},"build","unit-farm")</code></div>
 */
-static int CclOrderUnit(lua_State *l)
+static int CclOrderUnitCommon(lua_State *l, bool network)
 {
 	const int nargs = lua_gettop(l);
 	if (nargs < 5 || nargs > 6) {
@@ -1025,18 +1056,34 @@ static int CclOrderUnit(lua_State *l)
 		buildType = CclGetUnitType(l);
 		lua_pop(l, 1);
 	}
+	if (network && order != "move" && order != "stop" && order != "attack") {
+		LuaError(l, "SendOrderUnit supports only the move, stop and attack orders");
+	}
 	std::vector<CUnit *> table = Select(pos1, pos2);
 	for (CUnit *unit : table) {
-		if (unitValidator(*unit) && unitPlayerValidator(*unit)) {
+		if (!unit->Released && !unit->Destroyed && !unit->Orders.empty()
+			&& unitValidator(*unit) && unitPlayerValidator(*unit)) {
 			if (order == "move") {
-				CommandMove(*unit, (dpos1 + dpos2) / 2, EFlushMode::On);
+				if (network) {
+					SendCommandMove(*unit, (dpos1 + dpos2) / 2, EFlushMode::On);
+				} else {
+					CommandMove(*unit, (dpos1 + dpos2) / 2, EFlushMode::On);
+				}
 			} else if (order == "stop") {
-				CommandStopUnit(*unit); //Stop the unit
+				if (network) {
+					SendCommandStopUnit(*unit);
+				} else {
+					CommandStopUnit(*unit); //Stop the unit
+				}
 			} else if (order == "stand-ground") {
 				CommandStandGround(*unit, EFlushMode::Off); //Stand and flush every order
 			} else if (order == "attack") {
 				CUnit *attack = TargetOnMap(*unit, dpos1, dpos2);
-				CommandAttack(*unit, (dpos1 + dpos2) / 2, attack, EFlushMode::On);
+				if (network) {
+					SendCommandAttack(*unit, (dpos1 + dpos2) / 2, attack, EFlushMode::On);
+				} else {
+					CommandAttack(*unit, (dpos1 + dpos2) / 2, attack, EFlushMode::On);
+				}
 			} else if (order == "resource") {
 				CUnit *resource = TargetOnMap(*unit, dpos1, dpos2);
 				if (resource != nullptr) {
@@ -1057,6 +1104,38 @@ static int CclOrderUnit(lua_State *l)
 		}
 	}
 	return 0;
+}
+
+static int CclOrderUnit(lua_State *l)
+{
+	return CclOrderUnitCommon(l, false);
+}
+
+/**
+** <b>Description</b>
+**
+**  Order a unit like OrderUnit, but as a network command issued by the
+**  local player instead of a local execution. Map triggers run on every
+**  client, so OrderUnit (local execution on all clients) is the right
+**  choice for scripted gameplay; SendOrderUnit models what a player's
+**  mouse does: exactly one client sends the command and every client then
+**  executes - or rejects - it together. Callers MUST gate it on
+**  GetThisPlayer(). Supports the orders "move", "stop" and "attack".
+**
+**  @param l  Lua state.
+**
+**  SendOrderUnit(player, unit-type, start_loc, dest_loc, order)
+**
+** Example:
+**
+** <div class="example"><code>-- on the client of player 1 only, move player 0's unit
+**		if GetThisPlayer() == 1 then
+**			<strong>SendOrderUnit</strong>(0, "unit-footman", {14, 16}, {14, 26}, "move")
+**		end</code></div>
+*/
+static int CclSendOrderUnit(lua_State *l)
+{
+	return CclOrderUnitCommon(l, true);
 }
 
 /**
@@ -1221,8 +1300,14 @@ static int CclGetUnitsAroundUnit(lua_State *l)
 		LuaError(l, "incorrect argument\n");
 	}
 
-	const int slot = LuaToNumber(l, 1);
-	const CUnit &unit = UnitManager->GetSlotUnit(slot);
+	lua_pushvalue(l, 1);
+	const CUnit *unitPtr = CclGetUnit(l);
+	lua_pop(l, 1);
+	if (!unitPtr) {
+		lua_pushnil(l);
+		return 1;
+	}
+	const CUnit &unit = *unitPtr;
 	const int range = LuaToNumber(l, 2);
 	bool allUnits = false;
 	if (nargs == 3) {
@@ -1258,6 +1343,10 @@ static int CclGetUnitBoolFlag(lua_State *l)
 	lua_pushvalue(l, 1);
 	const CUnit *unit = CclGetUnit(l);
 	lua_pop(l, 1);
+	if (!unit) {
+		lua_pushnil(l);
+		return 1;
+	}
 
 	const std::string_view value = LuaToString(l, 2);
 	int index = UnitTypeVar.BoolFlagNameLookup[value];// User bool flags
@@ -1298,6 +1387,7 @@ static int CclGetUnitVariable(lua_State *l)
 	lua_pushvalue(l, 1);
 	CUnit *unit = CclGetUnit(l);
 	if (unit == nullptr) {
+		lua_pushnil(l);
 		return 1;
 	}
 	UpdateUnitVariables(*unit);
@@ -1418,7 +1508,7 @@ static int CclSetUnitVariable(lua_State *l)
 	Assert(nargs >= 3 && nargs <= 5);
 
 	lua_pushvalue(l, 1);
-	CUnit *unit = CclGetUnit(l);
+	CUnit *unit = CclGetMutableUnit(l);
 	lua_pop(l, 1);
 	const std::string_view name = LuaToString(l, 2);
 	int value = 0;
@@ -1571,7 +1661,7 @@ static int CclSelectSingleUnit(lua_State *l)
 	const int nargs = lua_gettop(l);
 	Assert(nargs == 1);
 	lua_pushvalue(l, 1);
-	CUnit *unit = CclGetUnit(l);
+	CUnit *unit = CclGetMutableUnit(l);
 	lua_pop(l, 1);
 	SelectSingleUnit(*unit);
 	SelectionChanged();
@@ -1598,7 +1688,7 @@ static int CclFindNextResource(lua_State *l)
 	}
 
 	lua_pushvalue(l, 1);
-	CUnit *unit = CclGetUnit(l);
+	CUnit *unit = CclGetUnit(l); // read-only: a dying worker can still search
 	lua_pop(l, 1);
 
 	lua_pushvalue(l, 2);
@@ -1653,7 +1743,7 @@ static int CclTurnTowardsLocation(lua_State *l)
 	LuaCheckArgs(l, 2);
 
 	lua_pushvalue(l, 1);
-	CUnit *unit = CclGetUnit(l);
+	CUnit *unit = CclGetMutableUnit(l);
 	lua_pop(l, 1);
 
 	Vec2i dir;
@@ -1662,7 +1752,7 @@ static int CclTurnTowardsLocation(lua_State *l)
 		dir = dir - unit->tilePos;
 	} else {
 		lua_pushvalue(l, 2);
-		CUnit *target = CclGetUnit(l);
+		CUnit *target = CclGetUnit(l); // read-only turning target
 		lua_pop(l, 1);
 		dir = target->tilePos + target->Type->GetHalfTileSize() - unit->tilePos;
 	}
@@ -1692,6 +1782,7 @@ void UnitCclRegister()
 	lua_register(Lua, "SetResourcesHeld", CclSetResourcesHeld);
 	lua_register(Lua, "SetTeleportDestination", CclSetTeleportDestination);
 	lua_register(Lua, "OrderUnit", CclOrderUnit);
+	lua_register(Lua, "SendOrderUnit", CclSendOrderUnit);
 	lua_register(Lua, "KillUnit", CclKillUnit);
 	lua_register(Lua, "KillUnitAt", CclKillUnitAt);
 	lua_register(Lua, "FindNextResource", CclFindNextResource);

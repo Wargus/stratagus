@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import terminate_process, write_war1gus_preferences
+from helpers import CRASH_MARKERS, terminate_process, write_war1gus_preferences
 
 
 def _read(path: Path) -> str:
@@ -139,12 +139,12 @@ def test_war1gus_command_line_multiplayer_host_and_client_run_sync_stress_map(
     assert "PYTEST_WAR1_SYNC_STRESS_LOADED" in _read(client_out)
     assert "pytest-war1-cli" in _read(host_out)
     assert "pytest-war1-hos" in _read(host_out)
+    combined = combined.lower()
     for marker in (
-        "Network out of sync",
+        "network out of sync",
         "sent bad command",
-        "Unknown unitType",
-        "PYTEST_WAR1_JOINING_MAP_SETTINGS_ERROR",
-        "Segmentation fault",
-        "Aborted",
+        "unknown unittype",
+        "pytest_war1_joining_map_settings_error",
+        *CRASH_MARKERS,
     ):
         assert marker not in combined

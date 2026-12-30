@@ -757,48 +757,39 @@ static void ParseResendCommand(const CNetworkPacket &packet)
 	}
 }
 
-static bool IsAValidCommand_Command(const CNetworkPacket &packet, int index, const int player)
+/**
+**  Check whether a queued command may be executed for a player.
+**
+**  This must run at the synchronized execution cycle, not when the packet
+**  arrives: unit slots and their owners are live simulation state, and each
+**  client receives packets at a slightly different point in the frame, so
+**  arrival-time checks accept a command on one client and drop it on
+**  another - a per-client divergence decided by network timing.
+**  (See Wargus/wargus#539.)
+**
+**  Enforcing this here also makes the checks below a global policy switch
+**  rather than a divergence risk: whatever is rejected here is rejected
+**  identically on every client, the issuer's included. "Allies may not
+**  control my units" is therefore a valid, desync-free alternative policy -
+**  dropping the IsAllied acceptance below suffices - while leaving the old
+**  split (executed only by the issuer) is not.
+*/
+static bool IsCommandAllowedForPlayer(int player, unsigned char msgtype, unsigned int slot)
 {
-	CNetworkCommand nc;
-	nc.Deserialize(&packet.Command[index][0]);
-	const unsigned int slot = nc.Unit;
-	const CUnit *unit = slot < UnitManager->GetUsedSlotCount() ? &UnitManager->GetSlotUnit(slot) : nullptr;
-
-	if (unit && (unit->Player->Index == player
-				 || Players[player].IsTeamed(*unit) || unit->Player->Type == PlayerTypes::PlayerNeutral)) {
-		return true;
-	} else {
+	if (slot >= UnitManager->GetUsedSlotCount()) {
 		return false;
 	}
-}
-
-static bool IsAValidCommand_Dismiss(const CNetworkPacket &packet, int index, const int player)
-{
-	CNetworkCommand nc;
-	nc.Deserialize(&packet.Command[index][0]);
-	const unsigned int slot = nc.Unit;
-	const CUnit *unit = slot < UnitManager->GetUsedSlotCount() ? &UnitManager->GetSlotUnit(slot) : nullptr;
-
-	if (unit && unit->Type->ClicksToExplode) {
+	const CUnit &unit = UnitManager->GetSlotUnit(slot);
+	if (msgtype == MessageCommandDismiss && unit.Type && unit.Type->ClicksToExplode) {
 		return true;
 	}
-	return IsAValidCommand_Command(packet, index, player);
-}
-
-static bool IsAValidCommand(const CNetworkPacket &packet, int index, const int player)
-{
-	switch (packet.Header.Type[index] & 0x7F) {
-		case MessageExtendedCommand: // FIXME: ensure the sender is part of the command
-		case MessageSync: // Sync does not matter
-		case MessageSelection: // FIXME: ensure it's from the right player
-		case MessageQuit:      // FIXME: ensure it's from the right player
-		case MessageResend:    // FIXME: ensure it's from the right player
-		case MessageChat:      // FIXME: ensure it's from the right player
-			return true;
-		case MessageCommandDismiss: return IsAValidCommand_Dismiss(packet, index, player);
-		default: return IsAValidCommand_Command(packet, index, player);
-	}
-	// FIXME: not all values in nc have been validated
+	// Allied units are directly controllable (WC2-style): the UI lets a
+	// player select and order any allied unit it can see - typically ally
+	// workers under shared vision - so commands for them must be accepted
+	// by every client, not just executed by the issuer's.
+	return unit.Player->Index == player
+		   || Players[player].IsTeamed(unit) || Players[player].IsAllied(unit)
+		   || unit.Player->Type == PlayerTypes::PlayerNeutral;
 }
 
 static void NetworkParseInGameEvent(const unsigned char *buf, int len, const CHost &host)
@@ -852,9 +843,9 @@ static void NetworkParseInGameEvent(const unsigned char *buf, int len, const CHo
 		// Receive statistic
 		NetworkLastFrame[player] = FrameCounter;
 
-		bool validCommand = IsAValidCommand(packet, i, player);
-		// Place in network in
-		if (validCommand) {
+		// Place in network in. Ownership is checked when the command
+		// executes (see IsCommandAllowedForPlayer), not here.
+		{
 			// Destination cycle (time to execute).
 			unsigned long n = ((GameCycle + 128) & ~0xFF) | packet.Header.Cycle;
 			if (n > GameCycle + 128) {
@@ -863,11 +854,6 @@ static void NetworkParseInGameEvent(const unsigned char *buf, int len, const CHo
 			NetworkIn[packet.Header.Cycle][player][i].Time = n;
 			NetworkIn[packet.Header.Cycle][player][i].Type = packet.Header.Type[i];
 			NetworkIn[packet.Header.Cycle][player][i].Data = packet.Command[i];
-		} else {
-			SetMessage(_("%s sent bad command"), Players[player].Name.c_str());
-			DebugPrint("%s sent bad command: 0x%x\n",
-			           Players[player].Name.c_str(),
-			           packet.Header.Type[i] & 0x7F);
 		}
 	}
 	for (int i = commands; i != MaxNetworkCommands; ++i) {
@@ -1064,11 +1050,17 @@ static void NetworkExecCommand_ExtendedCommand(const CNetworkCommandQueue &ncq)
 						nec.Arg1, nec.Arg2, nec.Arg3, nec.Arg4);
 }
 
-static void NetworkExecCommand_Command(const CNetworkCommandQueue &ncq)
+static void NetworkExecCommand_Command(const CNetworkCommandQueue &ncq, int player)
 {
 	CNetworkCommand nc;
 
 	nc.Deserialize(&ncq.Data[0]);
+	if (!IsCommandAllowedForPlayer(player, ncq.Type & 0x7F, nc.Unit)) {
+		SetMessage(_("%s sent bad command"), Players[player].Name.c_str());
+		DebugPrint("%s sent bad command: 0x%x\n",
+		           Players[player].Name.c_str(), ncq.Type & 0x7F);
+		return;
+	}
 	ExecCommand(ncq.Type, nc.Unit, nc.X, nc.Y, nc.Dest);
 }
 
@@ -1089,7 +1081,7 @@ static void NetworkExecCommand(const CNetworkCommandQueue &ncq, int player)
 			// Nothing to Do, This Message Should Never be Executed
 			Assert(0);
 			break;
-		default: NetworkExecCommand_Command(ncq); break;
+		default: NetworkExecCommand_Command(ncq, player); break;
 	}
 }
 

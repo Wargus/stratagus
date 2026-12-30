@@ -325,6 +325,7 @@ void CMapInfo::Clear()
 */
 void CMap::Create()
 {
+	FieldOfView.Clean();
 	this->Fields.resize(this->Info.MapWidth * this->Info.MapHeight);
 }
 
