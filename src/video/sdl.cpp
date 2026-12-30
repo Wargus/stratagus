@@ -49,6 +49,7 @@
 
 #include <climits>
 #include <cmath>
+#include <cstdint>
 #include <map>
 #include <sstream>
 #include <string>
@@ -283,6 +284,22 @@ enum PROCESS_DPI_AWARENESS {
 };
 
 static void setDpiAware() {
+	// Prefer PerMonitorV2 (Windows 10 1703+) so that DPI changes and
+	// mixed-DPI multi-monitor setups are handled without blur.
+	if (void* userDLL = SDL_LoadObject("USER32.DLL")) {
+		BOOL(WINAPI *SetProcessDpiAwarenessContext)(void *);
+		SetProcessDpiAwarenessContext = (BOOL(WINAPI *)(void *)) SDL_LoadFunction(
+			userDLL, "SetProcessDpiAwarenessContext");
+		if (SetProcessDpiAwarenessContext) {
+			// DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 == -4
+			BOOL success = SetProcessDpiAwarenessContext((void *)(static_cast<intptr_t>(-4)));
+			DebugPrint("called SetProcessDpiAwarenessContext(PMv2): %d", (int)success);
+			if (success) {
+				return;
+			}
+		}
+	}
+
 	HRESULT(WINAPI *SetProcessDpiAwareness)(PROCESS_DPI_AWARENESS dpiAwareness); // Windows 8.1 and later
 
 	if (void* shcoreDLL = SDL_LoadObject("SHCORE.DLL")) {
