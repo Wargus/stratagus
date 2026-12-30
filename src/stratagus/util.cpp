@@ -669,7 +669,8 @@ fs::path GetExecutablePath()
 {
 #ifdef WIN32
 	TCHAR executable_path[MAX_PATH]{};
-	GetModuleFileName(nullptr, executable_path, sizeof(executable_path)-1);
+	GetModuleFileName(nullptr, executable_path,
+	                  static_cast<DWORD>(sizeof(executable_path) / sizeof(executable_path[0]) - 1));
 #else
 	const auto& executable_path = OriginalArgv[0];
 #endif
