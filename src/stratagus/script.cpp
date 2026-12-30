@@ -46,6 +46,7 @@
 #include "ui.h"
 #include "unit.h"
 
+#include <cstdio>
 #include <optional>
 #include <set>
 #include <signal.h>
@@ -1972,6 +1973,60 @@ static int CclRestartStratagus(lua_State *l)
 	LuaCheckArgs(l, 0);
 	const fs::path executable_path = GetExecutablePath();
 	const bool insertRestartArgument = !ranges::contains(OriginalArgv, "-r");
+#ifdef WIN32
+	// Build wide arguments from the already parsed OriginalArgv.
+	// Use the executable path as argv[0] instead of relying on how the
+	// previous process was launched.
+	std::vector<std::wstring> args;
+	args.push_back(executable_path.wstring());
+	for (std::size_t i = 1; i < OriginalArgv.size(); ++i) {
+		const std::string &arg = OriginalArgv[i];
+		const int len = MultiByteToWideChar(CP_ACP, 0, arg.c_str(), static_cast<int>(arg.size()), nullptr, 0);
+		std::wstring wide(len, L'\0');
+		if (len > 0) {
+			MultiByteToWideChar(CP_ACP, 0, arg.c_str(), static_cast<int>(arg.size()), wide.data(), len);
+		}
+		args.push_back(std::move(wide));
+	}
+	if (insertRestartArgument) {
+		args.push_back(L"-r");
+	}
+
+	const std::vector<std::wstring> quotedArgs = QuoteArguments(args);
+	std::wstring commandLine;
+	for (const auto &arg : quotedArgs) {
+		if (!commandLine.empty()) {
+			commandLine.push_back(L' ');
+		}
+		commandLine += arg;
+	}
+
+	STARTUPINFOW startupInfo{};
+	startupInfo.cb = sizeof(startupInfo);
+	PROCESS_INFORMATION processInfo{};
+	// Flush buffered output before the restarted process reopens the log files.
+	fflush(nullptr);
+	if (CreateProcessW(executable_path.c_str(),
+	                   commandLine.data(),
+	                   nullptr,
+	                   nullptr,
+	                   // The child reopens stdout/stderr itself; no handles need
+	                   // to be inherited.
+	                   FALSE,
+	                   0,
+	                   nullptr,
+	                   nullptr,
+	                   &startupInfo,
+	                   &processInfo)) {
+		CloseHandle(processInfo.hThread);
+		CloseHandle(processInfo.hProcess);
+		// Terminate immediately with exit code 0 (no cleanup while a Lua
+		// callback is active) so the launcher does not report a failure.
+		ExitProcess(0);
+	}
+	ErrorPrint("Could not restart Stratagus (error %lu)\n", static_cast<unsigned long>(GetLastError()));
+	return 0;
+#else
 	const std::vector<std::string> quotedArgs = QuoteArguments(OriginalArgv);
 
 	const int newArgc = quotedArgs.size() + (insertRestartArgument ? 2 : 1);
@@ -1983,13 +2038,10 @@ static int CclRestartStratagus(lua_State *l)
 		argv[newArgc - 2] = const_cast<char *>("-r");
 	}
 	argv[newArgc - 1] = nullptr;
-#ifdef WIN32
-	_execv(executable_path.string().c_str(), argv.data());
-#else
 	execvp(executable_path.c_str(), argv.data());
-#endif
 
 	return 0;
+#endif
 }
 
 /*............................................................................
