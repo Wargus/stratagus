@@ -298,11 +298,11 @@ TEST_CASE("CommandSharedVision toggles preserve fog refcounts")
 	// Scattered workers with different sight ranges, plus one building that
 	// is visible under fog.
 	for (int i = 0; i < 6; ++i) {
-		env.MakeUnit(workerType, p0, {3 + 3 * i, 4 + (i % 3)}, 2 + i % 3);
+		env.MakeUnit(workerType, p0, Vec2i(3 + 3 * i, 4 + (i % 3)), 2 + i % 3);
 	}
 	env.MakeUnit(buildingType, p0, {10, 10}, 3);
 	for (int i = 0; i < 3; ++i) {
-		env.MakeUnit(workerType, p1, {12 + 2 * i, 6 + i}, 3);
+		env.MakeUnit(workerType, p1, Vec2i(12 + 2 * i, 6 + i), 3);
 	}
 	env.MakeUnit(workerType, p2, {20, 20}, 4);
 
@@ -522,7 +522,7 @@ TEST_CASE("Shadow-casting FoV cache on a map taller than wide")
 	// SetType performed a full-map re-mark; also walk the scout through
 	// every row y >= kMapWidth (beyond the buggy cache size).
 	for (int y = 23; y >= 12; --y) {
-		env.MoveUnit(scout, {6, y});
+		env.MoveUnit(scout, Vec2i(6, y));
 	}
 	env.MoveUnit(scout, {1, 12});
 
@@ -636,9 +636,9 @@ void BuildIdenticalWorldAndStress(FogStressEnv &env, int localPlayer, FieldOfVie
 
 	for (int p = 0; p < 4; ++p) {
 		for (int i = 0; i < 4; ++i) {
-			env.MakeUnit(workerType, Players[p], {posDist(rng), posDist(rng)}, sightDist(rng));
+			env.MakeUnit(workerType, Players[p], Vec2i(posDist(rng), posDist(rng)), sightDist(rng));
 		}
-		env.MakeUnit(buildingType, Players[p], {posDist(rng), posDist(rng)}, 3);
+		env.MakeUnit(buildingType, Players[p], Vec2i(posDist(rng), posDist(rng)), 3);
 	}
 
 	std::uniform_int_distribution<int> actionDist(0, 19);
@@ -656,7 +656,7 @@ void BuildIdenticalWorldAndStress(FogStressEnv &env, int localPlayer, FieldOfVie
 			case 0:
 			case 1:
 			case 2:
-				env.MoveUnit(unit, {posDist(rng), posDist(rng)});
+				env.MoveUnit(unit, Vec2i(posDist(rng), posDist(rng)));
 				break;
 			case 3:
 				if (!unit.Destroyed && unit.CurrentAction() != UnitAction::Die) {
@@ -744,9 +744,9 @@ TEST_CASE("Randomized shared-vision and fog stress")
 		// Seed some units.
 		for (int p = 0; p < 4; ++p) {
 			for (int i = 0; i < 4; ++i) {
-				env.MakeUnit(workerType, Players[p], {posDist(rng), posDist(rng)}, sightDist(rng));
+				env.MakeUnit(workerType, Players[p], Vec2i(posDist(rng), posDist(rng)), sightDist(rng));
 			}
-			env.MakeUnit(buildingType, Players[p], {posDist(rng), posDist(rng)}, 3);
+			env.MakeUnit(buildingType, Players[p], Vec2i(posDist(rng), posDist(rng)), 3);
 		}
 
 		std::uniform_int_distribution<int> actionDist(0, 99);
@@ -761,7 +761,7 @@ TEST_CASE("Randomized shared-vision and fog stress")
 				case 0:
 				case 1:
 				case 2:
-					env.MoveUnit(unit, {posDist(rng), posDist(rng)});
+					env.MoveUnit(unit, Vec2i(posDist(rng), posDist(rng)));
 					break;
 				case 3:
 					if (!unit.Destroyed && unit.CurrentAction() != UnitAction::Die) {
