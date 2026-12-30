@@ -414,7 +414,8 @@ void InitVideoSdl()
 		exit(1);
 	}
 	SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengl");
-	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
+	// Use the selected scaling quality; nearest is the default.
+	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, Video.ScaleQuality == "linear" ? "1" : "0");
 	int rendererFlags = SDL_RENDERER_ACCELERATED | SDL_RENDERER_TARGETTEXTURE;
 	if (!Parameters::Instance.benchmark) {
 		rendererFlags |= SDL_RENDERER_PRESENTVSYNC;

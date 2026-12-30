@@ -45,6 +45,7 @@
 #include <guisan.hpp>
 #include <guisan/sdl/sdlimage.hpp>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -359,6 +360,7 @@ public:
 	int WindowWidth = 0;
 	int WindowHeight = 0;
 	double VerticalPixelSize = 1.;
+	std::string ScaleQuality = "nearest"; /// "nearest" or "linear"
 	sdl2::CursorPtr blankCursor;
 	int Depth = 0;
 	bool FullScreen = false;

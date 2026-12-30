@@ -348,9 +348,23 @@ static int CclSetVideoSyncSpeed(lua_State *l)
        return 0;
 }
 
+static int CclSetVideoScaleQuality(lua_State *l)
+{
+	LuaCheckArgs(l, 1);
+	const std::string_view mode = LuaToString(l, 1);
+	if (mode == "nearest" || mode == "linear") {
+		Video.ScaleQuality = std::string(mode);
+		lua_pushboolean(l, 1);
+	} else {
+		lua_pushboolean(l, 0);
+	}
+	return 1;
+}
+
 void VideoCclRegister()
 {
 	lua_register(Lua, "SetVideoSyncSpeed", CclSetVideoSyncSpeed);
+	lua_register(Lua, "SetVideoScaleQuality", CclSetVideoScaleQuality);
 }
 
 /*
