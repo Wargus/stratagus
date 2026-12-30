@@ -427,6 +427,7 @@ class ImageCheckBox : public CheckBox
 	ImageCheckBox();
 	ImageCheckBox(const std::string caption, bool marked = false);
 
+	virtual void adjustSize();
 	void setUncheckedNormalImage(CGraphicPtr image);
 	void setUncheckedPressedImage(CGraphicPtr image);
 	void setUncheckedDisabledImage(CGraphicPtr image);
